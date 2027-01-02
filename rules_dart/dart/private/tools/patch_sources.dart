@@ -155,7 +155,9 @@ final RegExp _hunkHeader = RegExp(
 
 /// Reads a unified diff whose paths begin with `a/` and `b/`.
 ///
-/// It may change files, but not add, delete or rename one.
+/// It may change files, but not add, delete or rename one. Between two files
+/// only empty lines and the `diff --git` and `index` lines of git may stand:
+/// any other line may be a change, which must not get lost.
 List<FilePatch> parsePatch(String text) {
   // A checkout on Windows may have given the patch other line ends.
   final List<String> lines = text.replaceAll('\r\n', '\n').split('\n');
@@ -164,8 +166,11 @@ List<FilePatch> parsePatch(String text) {
   var i = 0;
   while (i < lines.length) {
     if (!lines[i].startsWith('--- ')) {
-      if (lines[i].startsWith('@@')) {
-        throw PatchException('Line ${i + 1} changes no file: ${lines[i]}');
+      final String line = lines[i];
+      if (line.isNotEmpty &&
+          !line.startsWith('diff --git ') &&
+          !line.startsWith('index ')) {
+        throw PatchException('Line ${i + 1} belongs to no hunk: $line');
       }
       i++;
       continue;

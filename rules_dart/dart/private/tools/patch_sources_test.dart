@@ -82,6 +82,16 @@ void main() {
     expect(_apply(['one', '', 'two'], patch), _lines(['one', '', 'TWO']));
   });
 
+  test('reads the lines of git between two files', () {
+    const git =
+        'diff --git a/x b/x\nindex 1234567..89abcde 100644\n'
+        '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n';
+    expect(
+      parsePatch('$git\n${git.replaceAll('/x', '/y')}').map((f) => f.path),
+      ['x', 'y'],
+    );
+  });
+
   test('finds a hunk that has moved', () {
     expect(
       _apply(['new', 'new', ..._original]),
@@ -117,7 +127,22 @@ void main() {
     refuses('$head@@ -1 +1 @@\n-a\n+b\n c\n', 'too long');
     refuses('$head@@ -1,0 +1 @@\n+b\n', 'no context');
     refuses('$head@@ what @@\n', 'no hunk header');
-    refuses('@@ -1 +1 @@\n-a\n+b\n', 'changes no file');
+    refuses('@@ -1 +1 @@\n-a\n+b\n', 'Line 1 belongs to no hunk');
+    // What follows the lines that a hunk counts, behind an empty line.
+    const whole = '$head@@ -1 +1 @@\n-a\n+b\n';
+    refuses('$whole\n+c\n', 'Line 7 belongs to no hunk: +c');
+    refuses('$whole\n c\n-d\n', 'Line 7 belongs to no hunk:  c');
+    refuses('$whole\n@@ -3 +3 @@\n-c\n+d\n', 'Line 7 belongs to no hunk: @@');
+    // Sections of git that name no line of a file.
+    const git = '${whole}diff --git a/y b/y\n';
+    refuses('${git}new file mode 100644\nindex 000..e69\n', 'new file mode');
+    refuses('${git}deleted file mode 100644\nindex e69..000\n', 'deleted');
+    refuses('${git}old mode 100644\nnew mode 100755\n', 'old mode');
+    refuses(
+      '${git}similarity index 100%\nrename from y\nrename to z\n',
+      'similarity index',
+    );
+    refuses('${git}Binary files a/y and b/y differ\n', 'Binary files');
     refuses(
       '$head@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+b\n',
       'ends too early',
