@@ -31,7 +31,7 @@ _SDK_PARTS = {
     "stack_trace_mapper": ["lib/dev_compiler/web/dart_stack_trace_mapper.js"],
 }
 
-def _sdk_parts(sdk):
+def web_module_sdk_parts(sdk):
     """Finds the SDK files of `_SDK_PARTS`.
 
     Args:
@@ -60,7 +60,7 @@ def _sdk_parts(sdk):
 
 def _web_module_sdk_impl(ctx):
     sdk = ctx.toolchains["//dart:toolchain_type"].dart_sdk_info
-    parts, missing = _sdk_parts(sdk)
+    parts, missing = web_module_sdk_parts(sdk)
     if missing != None:
         # Every browser test names this target, whatever it compiles with.
         return [DartWebModuleSdkInfo(

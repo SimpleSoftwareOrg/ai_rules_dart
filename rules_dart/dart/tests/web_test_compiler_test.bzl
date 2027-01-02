@@ -6,6 +6,7 @@ load("//dart:providers.bzl", "DartInfo", "DartTestRunnerInfo")
 load("//dart/private:build_settings.bzl", "resolve_web_test_compiler")
 load("//dart/private:chrome_headless_shell_repo.bzl", "CHROME_HEADLESS_SHELL_COMPATIBLE")
 load("//dart/private:dart_web_module.bzl", "DartWebModuleInfo")
+load("//dart/private:web_modules.bzl", "DartWebModuleSdkInfo", "web_module_sdk_parts", "write_web_modules_spec")
 
 visibility(["//dart/tests/..."])
 
@@ -106,6 +107,37 @@ def _refused_impl(ctx):
 
 _refused_test = analysistest.make(_refused_impl, expect_failure = True)
 
+def _old_sdk_impl(ctx):
+    _, missing = web_module_sdk_parts(struct(
+        dart = struct(path = "sdk/bin/dart"),
+        tool_files = depset([struct(path = "sdk/" + path) for path in [
+            "bin/dartaotruntime",
+            "lib/_internal/ddc_platform.dill",
+            "lib/dev_compiler/web/dart_stack_trace_mapper.js",
+        ]]),
+        version = "0.0.0",
+    ))
+    write_web_modules_spec(ctx, "a:a", depset(), DartWebModuleSdkInfo(
+        module_loader = None,
+        dart_sdk = None,
+        dart_sdk_map = None,
+        stack_trace_mapper = None,
+        missing = missing,
+    ))
+
+_old_sdk = rule(
+    implementation = _old_sdk_impl,
+    doc = "A program of web modules on a Dart SDK without all the files of dartdevc.",
+)
+
+def _old_sdk_refused_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "the Dart SDK 0.0.0 has no bin/snapshots/dartdevc_aot.dart.snapshot and no lib/dev_compiler/ddc/ddc_module_loader.js: web modules cannot run with it")
+    asserts.expect_failure(env, "`compiler = \"dart2js\"` on the target")
+    return analysistest.end(env)
+
+_old_sdk_refused_test = analysistest.make(_old_sdk_refused_impl, expect_failure = True)
+
 def _resolve_impl(ctx):
     env = unittest.begin(ctx)
     for compiler, setting, mode, want in [
@@ -181,10 +213,19 @@ def web_test_compiler_test_suite(name):
         target_compatible_with = CHROME_HEADLESS_SHELL_COMPATIBLE,
         target_under_test = ":" + name + "_opaque",
     )
+    _old_sdk(
+        name = name + "_old_sdk",
+        tags = ["manual"],
+    )
+    _old_sdk_refused_test(
+        name = name + "_old_sdk_test",
+        target_under_test = ":" + name + "_old_sdk",
+    )
     _resolve_test(name = name + "_resolve_test")
     native.test_suite(
         name = name,
         tests = [":%s_%s_test" % (name, case) for case in cases] + [
+            ":" + name + "_old_sdk_test",
             ":" + name + "_refused_test",
             ":" + name + "_resolve_test",
             ":" + name + "_same_configuration_test",
