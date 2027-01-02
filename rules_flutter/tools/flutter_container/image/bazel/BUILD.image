@@ -1,3 +1,1 @@
-load(":toolchains.bzl", "container_toolchains")
-
-container_toolchains(name = "toolchains")
+exports_files(["toolchains.bzl"])

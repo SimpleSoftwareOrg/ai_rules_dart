@@ -1,0 +1,3 @@
+load("//:toolchains.bzl", "macos_toolchains")
+
+macos_toolchains(name = "toolchains")

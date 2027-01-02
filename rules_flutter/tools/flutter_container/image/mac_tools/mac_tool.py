@@ -2,18 +2,21 @@
 """The commands of macOS and Xcode that rules_apple, rules_swift and apple_support call, answered by open tools.
 
 One program, installed under each command's name (Dockerfile). `xcrun TOOL ...` and a direct call are the same. It
-answers the shapes of calls that a debug build for the iOS simulator makes, and stops with a message at any other:
+answers the shapes of calls that a debug build for the iOS simulator or macOS makes, and stops with a message at any other:
 a device build or a certificate must not look built. Xcode's files are only read, from DEVELOPER_DIR.
 """
 import glob
 import hashlib
+import html
 import json
 import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -72,15 +75,19 @@ def read_plist(path):
         fail("cannot read %s: is Xcode mounted? (%s)" % (path, e.strerror))
 
 
+PLATFORMS = {"iphonesimulator": "iPhoneSimulator", "macosx": "MacOSX"}
+
+
 def platform_dir(sdk):
     name = re.sub(r"[\d.]+$", "", os.path.basename(sdk or "iphonesimulator").replace(".sdk", "")).lower()
-    if name != "iphonesimulator":
-        fail("SDK %s asked for: only the iOS simulator is built in the container" % sdk)
-    return os.path.join(DEVELOPER, "Platforms/iPhoneSimulator.platform")
+    if name not in PLATFORMS:
+        fail("SDK %s asked for: only the iOS simulator and macOS are built for in the container" % sdk)
+    return os.path.join(DEVELOPER, "Platforms/%s.platform" % PLATFORMS[name])
 
 
 def sdk_dir(sdk):
-    return os.path.join(platform_dir(sdk), "Developer/SDKs/iPhoneSimulator.sdk")
+    platform = platform_dir(sdk)
+    return os.path.join(platform, "Developer/SDKs", os.path.basename(platform).replace(".platform", ".sdk"))
 
 
 def sdk_version(sdk):
@@ -135,16 +142,24 @@ APPLE_ALONE = re.compile(
 def clang(args, driver="clang"):
     args = expand(args)
     target = value(args, "-target") or value(args, "--target") or ""
-    if "-ios" not in target:
+    # A program of the build itself is asked for as one for macOS too; those steps have no SDK (bazel.bazelrc).
+    if "-ios" not in target and ("-macos" not in target or os.environ.get("SDKROOT", "/") == "/"):
         return container_tool(args)
-    if not target.endswith("-simulator"):
-        fail("target %s: only the iOS simulator is built in the container" % target)
+    runtime = runtime_library(target)
     args = [a for a in args if a != "-Wl,-no_warn_duplicate_libraries"]
     if not {"-c", "-S", "-E", "-fsyntax-only"} & set(args):
         # Without the version of a new linker clang uses options that ld64.lld does not have.
         args += ["-fuse-ld=lld", "--ld-path=%s/ld64.lld" % LLVM, "-mlinker-version=1000"]
-        args += glob.glob(TOOLCHAIN + "/usr/lib/clang/*/lib/darwin/libclang_rt.iossim.a")[:1]
+        args += sorted(glob.glob(TOOLCHAIN + "/usr/lib/clang/*/lib/darwin/" + runtime))[-1:]
     return run("/usr/bin/" + driver, *args)
+
+
+def runtime_library(target):
+    if target.endswith("-simulator"):
+        return "libclang_rt.iossim.a"
+    if "-macos" in target:
+        return "libclang_rt.osx.a"
+    fail("target %s: only the iOS simulator and macOS are built for in the container" % target)
 
 
 def container_tool(args):
@@ -172,7 +187,7 @@ def container_tool(args):
 
 
 PLACEHOLDERS = {
-    "__BAZEL_XCODE_SDKROOT__": os.path.join(DEVELOPER, "Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk"),
+    "__BAZEL_XCODE_SDKROOT__": os.environ.get("SDKROOT", ""),
     "__BAZEL_XCODE_DEVELOPER_DIR__": DEVELOPER,
     "__BAZEL_SWIFT_TOOLCHAIN_PATH__": TOOLCHAIN,
 }
@@ -187,9 +202,7 @@ def placeholders(arg):
 
 def swiftc(args):
     args = [placeholders(a) for a in expand(args)]
-    target = value(args, "-target", "")
-    if not target.endswith("-simulator"):
-        fail("swiftc for target %r: only the iOS simulator is built in the container" % target)
+    runtime_library(value(args, "-target", ""))  # refuses other targets
     kept, skip = [], False
     for i, a in enumerate(args):
         if skip:
@@ -258,7 +271,11 @@ def bitcode_strip(args):
 
 def codesign(args):
     if value(args, "--sign", value(args, "-s")) != "-":
-        fail("codesign: only the simulator's ad hoc signature (--sign -) is made in the container")
+        fail("codesign: only the ad hoc signature of a debug app (--sign -) is made in the container")
+    if os.path.isdir(args[-1] + "/Contents") or os.path.isdir(args[-1] + "/Versions"):
+        # xtool seals bundles in the form of iOS. `flutter-container run` signs a macOS app on the Mac; until then its
+        # program has the signature of the linker, which macOS accepts.
+        return 0
     entitlements = ["--entitlements", value(args, "--entitlements")] if "--entitlements" in args else []
     return run(XTOOL, "_emulate", "codesign", "--force", "--sign=-", *entitlements, args[-1])
 
@@ -278,7 +295,7 @@ STORYBOARD_FLAGS = ("--minimum-deployment-target", "--target-device", "--module"
 def ibtool(args):
     """Takes what Apple's ibtool made on the Mac: no open tool compiles a storyboard.
 
-    Flutter's own two storyboards come with the image. Any other is left in build/flutter_container/storyboards, where
+    Flutter's own two storyboards come with the image. Any other is left in build/flutter_container/.state/storyboards, where
     `flutter-container storyboards` compiles it with Xcode, and is then found in .flutter_container/storyboards by the hash of
     its content and its flags: a changed storyboard is never built from an old result.
     """
@@ -300,6 +317,11 @@ def ibtool(args):
     if os.path.isdir(stock):
         shutil.copytree(stock, out, dirs_exist_ok=True)
         return 0
+    nib = menu(content)
+    if nib:
+        with open(out, "wb") as f:
+            f.write(nib)
+        return 0
     flags = [(f, args[i + 1]) for i, f in enumerate(args) if f in STORYBOARD_FLAGS]
     key = hashlib.sha256(json.dumps([name, hashlib.sha256(content).hexdigest(), sorted(flags)]).encode()).hexdigest()[:32]
     project = os.environ.get("FLUTTER_CONTAINER_PROJECT", "")
@@ -310,7 +332,7 @@ def ibtool(args):
     if os.path.isfile(made):
         shutil.copyfile(made, out)
         return 0
-    wanted = os.path.join(project, "build/flutter_container/storyboards", key)
+    wanted = os.path.join(project, "build/flutter_container/.state/storyboards", key)
     os.makedirs(wanted, exist_ok=True)
     with open(os.path.join(wanted, name), "wb") as f:
         f.write(content)
@@ -320,7 +342,77 @@ def ibtool(args):
          "and build again." % name)
 
 
+def menu(xib):
+    """The compiled MainMenu.xib of a macOS app, if it is one that Flutter or the rules write.
+
+    Only the app's name and its Swift module differ between apps, so those are filled into what ibtool made of the
+    template for macOS 12, the lowest version of the rules.
+    """
+    text = xib.decode("utf-8", "replace")
+    name = re.search(r'<menuItem title="About ([^"]*)"', text)
+    if not name:
+        return None
+    module = (re.findall(r'customModule="([^"]*)"', text) + ["Runner"])[0]
+    for path in glob.glob(HERE + "/menus/*/MainMenu.xib"):
+        with open(path, encoding="utf-8") as f:
+            if f.read().replace("APP_NAME", name[1]).replace('customModule="Runner"', 'customModule="%s"' % module) != text:
+                continue
+        with open(path.replace(".xib", ".nib"), "rb") as f:
+            return fill_nib(f.read(), module.encode(), {
+                b"APP_NAME": html.unescape(name[1]).encode(),
+                b"_TtC6Runner": b"_TtC%d%s" % (len(module.encode()), module.encode()),
+            })
+    return None
+
+
+def fill_nib(nib, module, texts):
+    """Replaces text in a compiled nib: a header of counts and offsets, then objects, keys, values and classes."""
+    head = list(struct.unpack_from("<10I", nib, 10))
+    count, start, classes = head[6], head[7], head[9]
+    out, at = [], start
+
+    def number(at):  # seven bits in a byte, the lowest first; the top bit marks the last
+        n = shift = 0
+        while True:
+            n |= (nib[at] & 0x7F) << shift
+            shift += 7
+            at += 1
+            if nib[at - 1] & 0x80:
+                return n, at
+
+    def packed(n):
+        parts = []
+        while n > 0x7F:
+            parts.append(n & 0x7F)
+            n >>= 7
+        return bytes(parts + [n | 0x80])
+
+    sizes = {0: 1, 1: 2, 2: 4, 3: 8, 4: 0, 5: 0, 6: 4, 7: 8, 9: 0, 10: 4}
+    for _ in range(count):
+        begin = at
+        _, at = number(at)
+        kind = nib[at]
+        at += 1
+        if kind != 8:
+            at += sizes[kind]
+            out.append(nib[begin:at])
+            continue
+        prefix = nib[begin:at]
+        length, at = number(at)
+        data = nib[at:at + length]
+        at += length
+        for old, new in texts.items():
+            data = data.replace(old, new)
+        data = module if data == b"Runner" else data
+        out.append(prefix + packed(len(data)) + data)
+    values = b"".join(out)
+    head[9] = start + len(values)
+    return nib[:10] + struct.pack("<10I", *head) + nib[50:start] + values + nib[classes:]
+
+
 def actool(args):
+    if value(args, "--platform") == "macosx":
+        return actool_macos(args)
     # How it reports and for which devices: xtool's actool has no such options and always packs for all devices.
     kept, skip = [], False
     for a in args:
@@ -331,6 +423,57 @@ def actool(args):
         elif a not in ("--errors", "--warnings", "--notices", "--compress-pngs"):
             kept.append(a)
     return run(XTOOL, "_emulate", "actool", *kept)
+
+
+# The parts of an .icns file that hold a PNG, by its size in pixels.
+ICNS = {16: [b"icp4"], 32: [b"icp5", b"ic11"], 64: [b"ic12"], 128: [b"ic07"], 256: [b"ic08", b"ic13"], 512: [b"ic09", b"ic14"], 1024: [b"ic10"]}
+
+
+def actool_macos(args):
+    """xtool's actool is for iOS. A Mac takes the app's icon as an .icns file, and the other images in the same form."""
+    out, icon, plist = value(args, "--compile"), value(args, "--app-icon"), value(args, "--output-partial-info-plist")
+    about, rest = {}, False
+    with tempfile.TemporaryDirectory() as work:
+        catalogs = []
+        for i, catalog in enumerate(a for a in args if a.endswith(".xcassets")):
+            # Without its icons, which are of a kind that iOS does not have.
+            copy = os.path.join(work, str(i), os.path.basename(catalog))
+            shutil.copytree(catalog, copy, ignore=lambda _, names: [n for n in names if n.endswith(".appiconset")])
+            catalogs.append(copy)
+            rest = rest or any(d.endswith("set") for _, dirs, _ in os.walk(copy) for d in dirs)
+            for folder in glob.glob(glob.escape(catalog) + "/**/%s.appiconset" % icon, recursive=True) if icon else []:
+                icns(folder, os.path.join(out, icon + ".icns"))
+                about = {"CFBundleIconFile": icon, "CFBundleIconName": icon}
+        if rest:
+            kept = ["--compile", out, "--platform", "iphoneos", "--minimum-deployment-target", "15.0"]
+            kept += ["--output-partial-info-plist", work + "/rest.plist"]
+            for flag in ("--accent-color", "--output-format"):
+                if flag in args:
+                    kept += [flag, value(args, flag)]
+            code = run(XTOOL, "_emulate", "actool", *kept, *catalogs)
+            if code:
+                return code
+            about.update(read_plist(work + "/rest.plist"))
+    if plist:
+        with open(plist, "wb") as f:
+            plistlib.dump(about, f)
+    return 0
+
+
+def icns(folder, out):
+    with open(folder + "/Contents.json") as f:
+        names = {image["filename"] for image in json.load(f)["images"] if image.get("filename")}
+    parts = {}
+    for name in sorted(names):
+        with open(os.path.join(folder, name), "rb") as f:
+            png = f.read()
+        if png[:8] != b"\x89PNG\r\n\x1a\n":
+            fail("%s/%s is not a PNG" % (folder, name))
+        for kind in ICNS.get(struct.unpack(">I", png[16:20])[0], []):
+            parts[kind] = kind + struct.pack(">I", len(png) + 8) + png
+    body = b"".join(parts[kind] for kind in sorted(parts))
+    with open(out, "wb") as f:
+        f.write(b"icns" + struct.pack(">I", len(body) + 8) + body)
 
 
 def pngcrush(args):
