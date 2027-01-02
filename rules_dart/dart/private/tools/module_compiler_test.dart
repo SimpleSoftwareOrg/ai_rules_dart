@@ -358,7 +358,7 @@ List<String> _forWeb(List<String> args) => [
 ];
 
 /// What the index of the web module [dir] says of each of its files.
-List<({String path, List<String> libraries, List<String> imports})> _webFiles(
+List<({String path, Map<String, List<String>> libraries})> _webFiles(
   String dir,
 ) => [
   for (final Map<String, dynamic> file
@@ -368,8 +368,11 @@ List<({String path, List<String> libraries, List<String> imports})> _webFiles(
           .cast<Map<String, dynamic>>())
     (
       path: file['path'] as String,
-      libraries: (file['libraries'] as List).cast<String>(),
-      imports: (file['imports'] as List).cast<String>(),
+      libraries: {
+        for (final MapEntry(:key, :value)
+            in (file['libraries'] as Map<String, dynamic>).entries)
+          key: (value as List).cast<String>(),
+      },
     ),
 ];
 
@@ -6992,21 +6995,23 @@ Future<String> use() async => at69(Box69<int>());
 ''');
       _compile(_forWeb(_moduleArgs('wide')));
       _compile(_forWeb(_moduleArgs('user', deps: ['wide'])));
-      final List<({String path, List<String> libraries, List<String> imports})>
-      wide = _webFiles('out/wide.kmod');
+      final List<({String path, Map<String, List<String>> libraries})> wide =
+          _webFiles('out/wide.kmod');
       expect(
-        [for (final file in wide) ...file.libraries],
+        [for (final file in wide) ...file.libraries.keys],
         [
           for (var i = 0; i < 70; i++)
             'package:wide/f${'$i'.padLeft(2, '0')}.dart',
         ],
       );
       expect(wide, hasLength(2));
-      expect(wide.first.imports, isEmpty);
-      expect(wide.last.imports, ['package:wide/f63.dart']);
-      expect(_webFiles('out/user.kmod').single.imports, [
-        'package:wide/f69.dart',
+      expect(wide.first.libraries['package:wide/f00.dart'], isEmpty);
+      expect(wide.last.libraries['package:wide/f64.dart'], [
+        'package:wide/f63.dart',
       ]);
+      expect(_webFiles('out/user.kmod').single.libraries, {
+        'package:user/user.dart': ['package:wide/f69.dart'],
+      });
       expect(_tree('out/wide.kmod').keys.toSet(), {
         'index.json',
         for (final file in wide) ...[file.path, '${file.path}.map'],
@@ -7019,7 +7024,7 @@ Future<String> use() async => at69(Box69<int>());
             r'^dartDevEmbedder\.defineLibrary\("([^"]+)"',
             multiLine: true,
           ).allMatches(text).map((match) => match[1]),
-          file.libraries,
+          file.libraries.keys,
         );
         expect(text, isNot(contains(_ws.path)));
         expect(text, endsWith('//# sourceMappingURL=${file.path}.map\n'));
@@ -7140,7 +7145,7 @@ Future<String> use() async => at69(Box69<int>());
       );
       _write('native/lib/fine.dart', 'int fine = 1;\n');
       _compile(_forWeb(_moduleArgs('native')));
-      expect(_webFiles('out/native.kmod').single.libraries, [
+      expect(_webFiles('out/native.kmod').single.libraries.keys, [
         'package:native/fine.dart',
       ]);
       final String why = _text('out/native.excluded');
@@ -7160,7 +7165,7 @@ Future<String> use() async => at69(Box69<int>());
         "export 'vm.dart' if (dart.library.js_interop) 'web.dart';\n",
       );
       _compile(_forWeb(_moduleArgs('wideint')));
-      expect(_webFiles('out/wideint.kmod').single.libraries, [
+      expect(_webFiles('out/wideint.kmod').single.libraries.keys, [
         'package:wideint/hash.dart',
         'package:wideint/web.dart',
       ]);

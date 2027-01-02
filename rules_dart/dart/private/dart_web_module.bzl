@@ -3,9 +3,9 @@
 The module compiler that writes kernel modules (see `dart_kernel.bzl`) also
 writes JavaScript, with the target `dartdevc`. A library's web module is the
 directory `<name>.web.jsmod`: its `index.json` lists under `files` each
-JavaScript file's `path`, the `libraries` it defines and the `imports` it takes
-from other files (`dart:` libraries are left out: the SDK's own JavaScript has
-them). A source map lies beside each file as `<path>.map`. The files are in the
+JavaScript file's `path` and the `libraries` it defines, each with those it
+imports (`dart:` libraries are left out: the SDK's own JavaScript has them). A
+source map lies beside each file as `<path>.map`. The files are in the
 format `dartDevEmbedder` loads, with assertions. How many there are, and which
 libraries share one, is the compiler's choice: read the index.
 
