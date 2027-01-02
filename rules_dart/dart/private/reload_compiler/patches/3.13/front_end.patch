@@ -1,0 +1,227 @@
+--- a/pkg/front_end/lib/src/base/incremental_compiler.dart
++++ b/pkg/front_end/lib/src/base/incremental_compiler.dart
+@@ -136,6 +136,7 @@
+ import 'messages.dart'
+     show DiagnosticMessageFromJson, Message, ProblemReporting;
+ import 'name_space.dart' show NameSpace, areNameSpacesEquivalent;
++import 'narrow_reload.dart' show NarrowReload;
+ import 'processed_options.dart' show ProcessedOptions;
+ import 'ticker.dart' show Ticker;
+ import 'uri_translator.dart' show UriTranslator;
+@@ -151,6 +152,12 @@
+   final bool outlineOnly;
+
+   Set<Uri?> _invalidatedUris = new Set<Uri?>();
++
++  /// Reload compiler: recompiles only what can notice an edit.
++  late final NarrowReload narrow = new NarrowReload(
++    invalidate,
++    (Uri fileUri) => context.uriToSource[fileUri]?.source,
++  );
+   bool _invalidatedBecauseOfPackageUpdate = false;
+
+   DillTarget? _dillLoadedData;
+@@ -338,6 +345,13 @@
+       _benchmarker
+       // Coverage-ignore(suite): Not run.
+       ?.enterPhase(BenchmarkPhases.incremental_invalidate);
++      narrow.dropUnused(entryPoints, [
++        for (DillLibraryBuilder builder in _userBuilders?.values ?? const [])
++          builder.library,
++      ]);
++      // Nor is it always above what the coming one compiles. An expression that
++      // was evaluated, or a restart, may have put classes there.
++      if (narrow.used) _clearCachedClasses();
+       Set<Uri?> invalidatedUris = this._invalidatedUris.toSet();
+       _invalidateNotKeptUserBuilders(invalidatedUris);
+       ReusageResult? reusedResult = _computeReusedLibraries(
+@@ -457,6 +471,7 @@
+       // `_dillLoadedData.loader.libraries`.
+       BuildResult buildResult = await currentKernelTarget.buildOutlines();
+       Component? componentWithDill = buildResult.component;
++      narrow.outlinesBuilt(currentKernelTarget.loader.libraries);
+
+       if (!outlineOnly) {
+         // Checkpoint: Build the actual bodies.
+@@ -532,6 +547,12 @@
+         currentKernelTarget.loader.libraries,
+       );
+       Map<Uri, Source> uriToSource = componentWithDill!.uriToSource;
++      narrow.compiled(compiledLibraries);
++      for (Library library in compiledLibraries) {
++        // Also a library that was not there before: if its file was missing,
++        // the serializer may have kept the empty one that stood for it.
++        _incrementalSerializer?.invalidate(library.fileUri);
++      }
+
+       _benchmarker
+       // Coverage-ignore(suite): Not run.
+@@ -704,6 +725,10 @@
+     }
+     nextGoodKernelTarget.loader.clearSourceLibraryBuilders();
+     if (changed) {
++      // From here on an export list has to find the new dill builders, not the
++      // source builders they were made from: one class of one library would be
++      // "imported from both" that library and itself.
++      nextGoodKernelTarget.loader.referenceMap.clear();
+       // We suppress finalization errors because they have already been
+       // reported.
+       _dillLoadedData!.buildOutlines(suppressFinalizationErrors: true);
+@@ -744,6 +769,9 @@
+         replacementNameSpaceMap = null;
+       }
+     }
++    // A library can hold on to classes of an earlier compilation without being
++    // above what this one compiled.
++    if (narrow.used) _clearCachedClasses();
+     nextGoodKernelTarget.loader.referenceMap.clear();
+     nextGoodKernelTarget.loader.hierarchyBuilder.clear();
+     nextGoodKernelTarget.loader.membersBuilder.clear();
+@@ -935,7 +963,7 @@
+             .readAsEntryPoint(
+               library.importUri,
+               fileUri: library.fileUri,
+-              referencesFromIndex: new IndexedLibrary(library.library),
++              referencesFromIndex: narrow.indexOf(library.library),
+             );
+         rebuildBodiesMap[library] = newMainCompilationUnit;
+       }
+@@ -1047,6 +1075,19 @@
+     }
+   }
+
++  /// Reload compiler: takes what the classes keep of others out of them.
++  void _clearCachedClasses() {
++    for (DillLibraryBuilder builder in _userBuilders?.values ?? const []) {
++      if (!builder.isBuilt) continue;
++      Iterator<DillClassBuilder> iterator = builder.filteredMembersIterator(
++        includeDuplicates: true,
++      );
++      while (iterator.moveNext()) {
++        iterator.current.clearCachedValues();
++      }
++    }
++  }
++
+   /// Cleanup the hierarchy to no longer reference libraries that we are
+   /// invalidating (or would normally have invalidated if we hadn't done any
+   /// experimental invalidation).
+@@ -1193,6 +1234,7 @@
+       );
+       return null;
+     }
++    if (narrow.takeWide()) return null;
+     if (reusedResult.directlyInvalidated.isEmpty) {
+       recorderForTesting?.recordAdvancedInvalidationResult(
+         AdvancedInvalidationResult.noDirectlyInvalidated,
+@@ -1210,7 +1252,7 @@
+     // Figure out if the file(s) have changed outline, or we can just
+     // rebuild the bodies.
+     for (DillLibraryBuilder builder in reusedResult.directlyInvalidated) {
+-      if (builder.library.problemsAsJson != null) {
++      if (builder.library.problemsAsJson != null && !narrow.active) {
+         assert(builder.library.problemsAsJson!.isNotEmpty);
+         recorderForTesting?.recordAdvancedInvalidationResult(
+           AdvancedInvalidationResult.problemsInLibrary,
+@@ -1261,7 +1303,12 @@
+             experimentalFeatures: experimentalFeatures,
+           );
+         }
+-        if (before != now) {
++        if (before != now && now != null && narrow.active) {
++          if (!narrow.outlineChanged(before, now)) {
++            narrow.takeWide();
++            return null;
++          }
++        } else if (before != now) {
+           recorderForTesting?.recordAdvancedInvalidationResult(
+             AdvancedInvalidationResult.outlineChange,
+           );
+@@ -1293,7 +1340,8 @@
+             continue;
+           }
+           for (Supertype supertype in c.implementedTypes) {
+-            if (missingSources.contains(supertype.classNode.fileUri)) {
++            if (!narrow.active &&
++                missingSources.contains(supertype.classNode.fileUri)) {
+               // This is probably a mixin from one of the libraries we want
+               // to rebuild only the body of.
+               // TODO(jensj): We can probably add this to the rebuildBodies
+@@ -1354,6 +1402,26 @@
+         }
+       }
+     }
++
++    if (narrow.active) {
++      Set<Library>? more = narrow.together(
++        {for (DillLibraryBuilder builder in rebuildBodies!) builder.library},
++        [
++          for (LibraryBuilder builder in reusedResult.notReusedLibraries)
++            if (!builder.isPart) builder.library,
++        ],
++      );
++      if (more == null) return null;
++      for (LibraryBuilder builder in reusedResult.notReusedLibraries) {
++        if (!more.contains(builder.library)) continue;
++        rebuildBodies.add(builder as DillLibraryBuilder);
++        missingSources!.add(builder.fileUri);
++        for (LibraryPart part in builder.library.parts) {
++          Uri? fileUri = uriTranslator.getPartFileUri(builder.fileUri, part);
++          if (fileUri != null) missingSources.add(fileUri);
++        }
++      }
++    }
+
+     originalNotReusedLibraries = new Set<DillLibraryBuilder>();
+     Set<Uri> seenUris = new Set<Uri>();
+--- a/pkg/front_end/lib/src/kernel/constant_evaluator.dart
++++ b/pkg/front_end/lib/src/kernel/constant_evaluator.dart
+@@ -2660,6 +2660,12 @@
+         "_environmentDefines",
+       );
+     }
++    // Literals give these three without a look into the cache. A library that
++    // is not compiled again brings others like them, and the first one in the
++    // cache would be taken for all: `identical(false, k)` would be false.
++    canonicalize(nullConstant);
++    canonicalize(trueConstant);
++    canonicalize(falseConstant);
+     intFolder = new ConstantIntFolder.forSemantics(this, numberSemantics);
+     pseudoPrimitiveClasses = <Class>{
+       coreTypes.internalSymbolClass,
+--- a/pkg/front_end/lib/src/source/builder_factory.dart
++++ b/pkg/front_end/lib/src/source/builder_factory.dart
+@@ -122,6 +122,15 @@
+   final ContainerName? _containerName;
+   final bool _inLibrary;
+
++  /// Where a member finds the reference it had before. The members of an
++  /// extension or extension type are members of the library. Those of a class
++  /// are not: a new class has no index, and a member of it must not take the
++  /// reference of something in the library that has the same name.
++  IndexedContainer? get _indexForMembers =>
++      _containerType == ContainerType.Class
++      ? _indexedContainer
++      : _indexedContainer ?? _indexedLibrary;
++
+   new({
+     required ProblemReporting problemReporting,
+     required SourceLoader loader,
+@@ -960,7 +969,7 @@
+
+     Reference? procedureReference;
+     Reference? tearOffReference;
+-    IndexedContainer? indexedContainer = _indexedContainer ?? _indexedLibrary;
++    IndexedContainer? indexedContainer = _indexForMembers;
+
+     if (indexedContainer != null) {
+       Name nameToLookup = nameScheme.getProcedureMemberName(kind, name).name;
+@@ -1193,7 +1202,7 @@
+           ? new LibraryName(_indexedLibrary.reference)
+           : _enclosingLibraryBuilder.libraryName,
+     );
+-    IndexedContainer? indexedContainer = _indexedContainer ?? _indexedLibrary;
++    IndexedContainer? indexedContainer = _indexForMembers;
+
+     PropertyReferences references = new PropertyReferences(
+       name,
