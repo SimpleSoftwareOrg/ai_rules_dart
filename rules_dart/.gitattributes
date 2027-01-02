@@ -43,6 +43,9 @@ examples export-ignore
 # which the line above removes.
 /dart/pub/tests/ export-ignore
 
+# The random test of the reload compiler, which builds it from the SDK's sources.
+/dart/private/reload_compiler/test/ export-ignore
+
 # Dev-only fixture package for the exported import check's test.
 /dev/ export-ignore
 
