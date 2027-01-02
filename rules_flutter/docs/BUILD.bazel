@@ -238,6 +238,13 @@ starlark_doc_extract(
 )
 
 starlark_doc_extract(
+    name = "flutter_web_test_rule.doc_extract",
+    src = "//flutter/private:flutter_web_test.bzl",
+    symbol_names = ["flutter_web_test"],
+    deps = ["//flutter/private:flutter_web_test"],
+)
+
+starlark_doc_extract(
     name = "flutter_ios_rules.doc_extract",
     src = "//flutter/private:flutter_ios_application.bzl",
     symbol_names = [
@@ -323,6 +330,7 @@ filegroup(
         ":flutter_test_group_rule.doc_extract",
         ":flutter_test_rule.doc_extract",
         ":flutter_web_rules.doc_extract",
+        ":flutter_web_test_rule.doc_extract",
         ":flutter_windows_rules.doc_extract",
     ],
     visibility = ["//visibility:public"],

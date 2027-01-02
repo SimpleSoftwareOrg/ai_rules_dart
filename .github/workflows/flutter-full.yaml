@@ -550,10 +550,10 @@ jobs:
             echo "::error::bazel test failed in:$failed"
             exit 1
           fi
-      - name: bazel test //:widget_test //:web_release (e2e/other_line)
+      - name: bazel test //:widget_test //:widget_web_test //:web_release (e2e/other_line)
         if: ${{ !cancelled() && contains(matrix.named, ' other_line ') }}
         working-directory: rules_flutter/e2e/other_line
-        run: bazel test --test_output=errors //:widget_test //:web_release
+        run: bazel test --test_output=errors //:widget_test //:widget_web_test //:web_release
       - name: bazel test //:widget_test //:web_release (e2e/oldest_line)
         if: ${{ !cancelled() && contains(matrix.named, ' oldest_line ') }}
         working-directory: rules_flutter/e2e/oldest_line

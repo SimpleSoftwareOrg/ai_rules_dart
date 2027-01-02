@@ -174,6 +174,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_toolchain`](toolchain.md#flutter_toolchain) | rule | `@rules_flutter//flutter:toolchain.bzl` | Defines a Flutter SDK toolchain. |
 | [`flutter_web_app`](web.md#flutter_web_app) | macro | `@rules_flutter//flutter:web.bzl` | Builds a Flutter web application from the project's `pubspec.yaml` and `web/`. |
 | [`flutter_web_bundle`](web.md#flutter_web_bundle) | macro | `@rules_flutter//flutter:web.bzl` | Builds a Flutter web application (WASM or JS) with all deployment artifacts. |
+| [`flutter_web_test`](web.md#flutter_web_test) | macro (experimental) | `@rules_flutter//flutter:web.bzl` | Runs a Flutter widget test in headless Chrome. |
 | [`flutter_windows_app`](windows.md#flutter_windows_app) | macro | `@rules_flutter//flutter:windows.bzl` | Builds a Flutter Windows application directory from a flutter_application target. |
 | [`flutter_windows_bundle`](windows.md#flutter_windows_bundle) | macro | `@rules_flutter//flutter:windows.bzl` | Assembles a Windows application directory from a runner and application. |
 | [`flutter_windows_engine`](windows.md#flutter_windows_engine) | rule | `@rules_flutter//flutter:windows.bzl` | Exposes the Flutter Windows engine (flutter_windows.dll + headers + C++ wrapper) from the toolchain, with CcInfo for cc_binary compatibility. |

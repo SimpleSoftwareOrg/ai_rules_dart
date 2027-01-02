@@ -1,5 +1,6 @@
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options")
 load("@rules_flutter//flutter:defs.bzl", "flutter_integration_test")
+load("@rules_flutter//flutter:web.bzl", "flutter_web_test")
 
 exports_files(["pubspec.lock"])
 
@@ -17,6 +18,55 @@ flutter_integration_test(
         "@deps//:flutter",
         "@deps//:flutter_test",
         "@deps//:integration_test",
+    ],
+)
+
+# As `flutter test --platform chrome` runs them.
+flutter_web_test(
+    name = "web_widget_test",
+    package_name = "integration_web",
+    main = "test/web_widget_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_web_test(
+    name = "skipped_file_test",
+    package_name = "integration_web",
+    main = "test/skipped_file_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+# Fails on purpose: `e2e.yaml` reads what it says.
+flutter_web_test(
+    name = "web_failing_test",
+    package_name = "integration_web",
+    main = "test/web_failing_test.dart",
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+# Refused on purpose: no test of the file runs in a browser.
+flutter_web_test(
+    name = "vm_only_test",
+    package_name = "integration_web",
+    main = "test/vm_only_test.dart",
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
     ],
 )
 

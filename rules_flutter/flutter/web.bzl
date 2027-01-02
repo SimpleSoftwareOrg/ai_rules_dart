@@ -39,13 +39,60 @@ pipeline is structurally different from AOT platforms.
 
 load("@flutter_projects//:index.bzl", "PROJECTS")
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages")
-load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_pubspec_identity")
-load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test = "flutter_integration_test")
+load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_pubspec_identity", "project_test_data")
+load("//flutter/private:flutter_integration_test.bzl", "WEB_TEST_COMPATIBLE", _flutter_integration_test = "flutter_integration_test")
 load("//flutter/private:flutter_web_application.bzl", _flutter_web_bundle_rule = "flutter_web_bundle")
+load("//flutter/private:flutter_web_test.bzl", _flutter_web_test = "flutter_web_test")
 
 visibility("public")
 
 flutter_integration_test = _flutter_integration_test
+
+def flutter_web_test(name, **kwargs):
+    """Experimental. Runs a Flutter widget test in headless Chrome.
+
+    The counterpart of `flutter test --platform chrome`, for a test of code that
+    exists only on the web (`dart:js_interop`, `package:web`, `HtmlElementView`).
+    Flutter hides and deprecates that flag, so this rule may go away with it. A
+    test file costs Chrome about fifteen billion instructions before its first
+    widget is built: run every other widget test with `flutter_test`. The first
+    build also compiles the framework to web modules.
+
+    Tests give the results, skip reasons and failure texts that stock gives. A
+    `flutter_test_config.dart` is found as in `flutter_test`, and the file's
+    `@TestOn`, `@Skip` and `@Tags` are read; `@Timeout`, `@Retry`, `@OnPlatform`
+    and `dart_test.yaml` are not. Not there yet: golden comparisons
+    (`matchesGoldenFile` fails the test and says so), coverage, WASM, several
+    files in one target. As in stock, the page serves no assets. The modules
+    exist in a debug build only, so `-c opt` is refused. Runs on Linux and macOS;
+    elsewhere the target is skipped.
+
+    A legacy macro over the rule of the same name.
+
+    Args:
+        name: Name of the test target.
+        **kwargs: `main` (the test file), `package_name`, `deps` (with the hub's
+            `flutter_test`), `srcs`, `pubspec`, `defines`,
+            `language_version`, `include_tags`, `exclude_tags`, and what every
+            test rule takes. `package_name`, `language_version` and gen-l10n's
+            output come from the project, as in `flutter_test`.
+    """
+    for internal in ("module_deps", "tracks_modules"):
+        if internal in kwargs:
+            fail("%s: `%s` is internal and cannot be set" % (name, internal))
+    project_pubspec_identity(name, kwargs, PROJECTS)
+    project_language_version(kwargs, PROJECTS)
+    l10n_attach(name, kwargs, PROJECTS, always = True)
+
+    # A page reads no fixtures: only the `flutter_test_config.dart` joins.
+    kwargs["test_data"] = False
+    project_test_data(kwargs, PROJECTS)
+    kwargs["target_compatible_with"] = (kwargs.get("target_compatible_with") or []) + WEB_TEST_COMPATIBLE
+
+    # The rule's initializer sets these two. Next to a copy of `kwargs` they stay out of the public API
+    # (`docs/public_api_test.py`).
+    rule_kwargs = {k: v for k, v in kwargs.items()}
+    _flutter_web_test(name = name, module_deps = None, tracks_modules = None, **rule_kwargs)
 
 # -- Low-level assembler (Tier 2) --------------------------------------------
 

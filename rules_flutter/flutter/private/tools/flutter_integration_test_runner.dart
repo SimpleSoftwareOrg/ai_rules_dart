@@ -26,6 +26,7 @@ import 'flutter_integration_test_android.dart';
 import 'flutter_integration_test_ios.dart';
 import 'flutter_integration_test_launcher.dart';
 import 'flutter_integration_test_web_serve.dart';
+import 'flutter_web_test.dart';
 import 'run_home.dart' as run_home;
 import 'test_support.dart';
 
@@ -79,6 +80,11 @@ void main(List<String> args) async {
   final String? shardStatus = Platform.environment['TEST_SHARD_STATUS_FILE'];
   if (shardStatus != null) File(shardStatus).writeAsStringSync('');
 
+  if (platform == webTestPlatform) {
+    final int? verdict = webTestVerdict(Platform.environment, r, testPath);
+    if (verdict != null) exit(verdict);
+  }
+
   final PlatformLauncher launcher;
   try {
     launcher = createPlatformLauncher(platform, Platform.environment, r);
@@ -97,8 +103,52 @@ void main(List<String> args) async {
       xmlOutput: Platform.environment['XML_OUTPUT_FILE'],
       bazelTestTimeout: Platform.environment['TEST_TIMEOUT'],
       dialBackBound: dialBackBoundForPlatform(platform),
+      runnerName: platform == webTestPlatform
+          ? 'flutter_web_test'
+          : _integrationTest,
+      allSkippedPasses: platform == webTestPlatform,
     ),
   );
+}
+
+/// The name that the messages of an integration test carry.
+const _integrationTest = 'flutter_integration_test';
+
+/// The exit code of a `flutter_web_test` whose file says that it does not run
+/// in Chrome, or null when it does. Neither case loads the file, as stock.
+///
+/// A file that `@Skip` skips passes with one skipped test. One that `@TestOn`
+/// keeps out of Chrome fails: the target runs nothing, whatever is selected.
+int? webTestVerdict(Map<String, String> env, Runfiles r, String testPath) {
+  final PlatformAnnotations file;
+  final bool runs;
+  try {
+    file = parsePlatformAnnotations(
+      File(r.rlocation(env['FLUTTER_TEST_LIBRARY_TAGS']!)).readAsStringSync(),
+    );
+    runs = runsInChrome(file.testOn);
+  } on FormatException catch (e) {
+    stderr.writeln('flutter_web_test: @TestOn of $testPath: ${e.message}');
+    return 64;
+  }
+  if (!runs) {
+    stderr.writeln(
+      'flutter_web_test: $testPath is @TestOn(${json.encode(file.testOn)}), so '
+      'none of its tests runs in Chrome. Run it with flutter_test.',
+    );
+    return 1;
+  }
+  if (!file.skip) return null;
+  final results = _Results('flutter_web_test', testPath)
+    ..recordSkipped('(suite)', file.skipReason);
+  final String? xmlOutput = env['XML_OUTPUT_FILE'];
+  if (xmlOutput != null) {
+    File(
+      xmlOutput,
+    ).writeAsStringSync(junitXml(results.cases, suiteName: testPath));
+  }
+  stdout.writeln(results.summary());
+  return 0;
 }
 
 /// Creates the [PlatformLauncher] for [platform] from environment variables.
@@ -110,6 +160,8 @@ PlatformLauncher createPlatformLauncher(
   switch (platform) {
     case 'web':
       return _webLauncherFromEnv(env, r);
+    case webTestPlatform:
+      return _webTestLauncherFromEnv(env, r);
     case 'linux':
       return _linuxLauncherFromEnv(env, r);
     case 'android':
@@ -165,6 +217,38 @@ WebPlatformLauncher _webLauncherFromEnv(Map<String, String> env, Runfiles r) {
     fontconfigFile: fontconfigFile,
     robotoFontFile: robotoFont,
     baseTempDir: env['TEST_TMPDIR'] ?? Directory.systemTemp.path,
+  );
+}
+
+/// Builds the launcher of a `flutter_web_test`: its pages, served from the
+/// runfiles to the same browser.
+WebTestLauncher _webTestLauncherFromEnv(Map<String, String> env, Runfiles r) {
+  String file(String key) =>
+      r.rlocation(_requireLauncherEnv(env, key, webTestPlatform));
+  final List<String> sdkScripts = _requireLauncherEnv(
+    env,
+    'FLUTTER_WEB_TEST_SDK_SCRIPTS',
+    webTestPlatform,
+  ).split(' ');
+  return WebTestLauncher(
+    site: WebTestSite(
+      testPath: _requireLauncherEnv(
+        env,
+        'FLUTTER_INTEGRATION_TEST_PATH',
+        webTestPlatform,
+      ),
+      pageScript: file('FLUTTER_WEB_TEST_SCRIPT'),
+      // `flutter.js` is at `flutter_js/flutter.js` there.
+      webSdkDir: File(file('FLUTTER_WEB_TEST_FLUTTER_JS')).parent.parent.path,
+      sdkScripts: {
+        for (final script in sdkScripts)
+          script.split('/').last: r.rlocation(script),
+      },
+      moduleFile: r.tryRlocation,
+    ),
+    browserBinary: file('FLUTTER_INTEGRATION_TEST_BROWSER'),
+    fontconfigFile: file('FLUTTER_INTEGRATION_TEST_FONTCONFIG'),
+    baseTempDir: _requireLauncherEnv(env, 'TEST_TMPDIR', webTestPlatform),
   );
 }
 
@@ -530,6 +614,23 @@ class WebPlatformLauncher implements PlatformLauncher {
   }
 }
 
+/// Runs a `flutter_web_test` in the browser of a [WebPlatformLauncher], which
+/// serves the test's pages instead of a built bundle.
+class WebTestLauncher extends WebPlatformLauncher {
+  WebTestLauncher({
+    required this.site,
+    required super.browserBinary,
+    required super.baseTempDir,
+    super.fontconfigFile,
+  }) : super(webDir: site.webSdkDir);
+
+  /// The pages and the files they load.
+  final WebTestSite site;
+
+  @override
+  Future<void> handleHttpRequest(HttpRequest request) => site.serve(request);
+}
+
 /// Launches the built Flutter Linux desktop bundle inside a hermetic, pinned
 /// `Xvfb` virtual display using the pinned GTK3 and Mesa software OpenGL/EGL
 /// runtime libraries.
@@ -787,6 +888,8 @@ class IntegrationSuiteRun {
     required this.xmlOutput,
     required this.bazelTestTimeout,
     this.dialBackBound = const Duration(seconds: 45),
+    this.runnerName = _integrationTest,
+    this.allSkippedPasses = false,
   });
 
   /// Target launcher (web, Linux desktop or Android emulator) the suite
@@ -814,6 +917,12 @@ class IntegrationSuiteRun {
 
   /// How long the harness waits for the target to dial back before failing.
   final Duration dialBackBound;
+
+  /// The rule that the messages name.
+  final String runnerName;
+
+  /// Whether a suite whose tests are all skipped passes, as in stock.
+  final bool allSkippedPasses;
 }
 
 /// Runs the integration test suite end-to-end using [run.launcher].
@@ -834,6 +943,8 @@ Future<int> runIntegrationSuite(
     launcher: run.launcher,
     dialBackBound: run.dialBackBound,
     harnessToken: harnessToken ?? generateHarnessToken(),
+    runnerName: run.runnerName,
+    allSkippedPasses: run.allSkippedPasses,
   );
   try {
     return await harness.run(
@@ -851,6 +962,8 @@ Future<int> runIntegrationSuite(
 
 class _IntegrationHarness {
   _IntegrationHarness({
+    required this.runnerName,
+    required this.allSkippedPasses,
     required HttpServer server,
     required PlatformLauncher launcher,
     required Duration dialBackBound,
@@ -859,6 +972,12 @@ class _IntegrationHarness {
        _launcher = launcher,
        _dialBackBound = dialBackBound,
        _harnessToken = harnessToken;
+
+  /// The rule that the messages name.
+  final String runnerName;
+
+  /// Whether a suite whose tests are all skipped passes.
+  final bool allSkippedPasses;
 
   final HttpServer _server;
   final PlatformLauncher _launcher;
@@ -875,6 +994,9 @@ class _IntegrationHarness {
 
   final Map<int, void Function(Object?)> _inbound = {};
   final Map<int, Completer<void>> _pendingTests = {};
+
+  /// What the test that runs has printed.
+  StringBuffer? _output;
 
   /// Of the file that is running: each file of the suite ends by itself.
   LateErrors _lateErrors = LateErrors();
@@ -957,7 +1079,7 @@ class _IntegrationHarness {
       );
     } catch (e) {
       stderr.writeln(
-        'flutter_integration_test: failed to start ${_launcher.platformName} '
+        '$runnerName: failed to start ${_launcher.platformName} '
         'target: $e',
       );
       return 1;
@@ -982,7 +1104,7 @@ class _IntegrationHarness {
     switch (await _awaitDialBack()) {
       case _TargetExited(:final int exitCode):
         stderr.writeln(
-          'flutter_integration_test: ${_launcher.platformName} target exited '
+          '$runnerName: ${_launcher.platformName} target exited '
           'with code $exitCode before connecting to the test harness.',
         );
         for (final line in processLogs) {
@@ -991,7 +1113,7 @@ class _IntegrationHarness {
         return exitCode == 0 ? 1 : exitCode;
       case _DialBackTimedOut():
         stderr.writeln(
-          'flutter_integration_test: ${_launcher.platformName} target did not '
+          '$runnerName: ${_launcher.platformName} target did not '
           'connect to the harness within ${_dialBackBound.inSeconds}s; '
           'killing it.',
         );
@@ -1078,7 +1200,7 @@ class _IntegrationHarness {
     final Map<String, dynamic>? selected = selectSuiteTests(
       selection: selection,
       root: taggedRoot,
-      runnerName: 'flutter_integration_test',
+      runnerName: runnerName,
       onError: results.recordError,
       onEmptySelection: results.markEmptySelection,
     );
@@ -1116,7 +1238,11 @@ class _IntegrationHarness {
     final int? dialBackExit = await _settleTargetDialBack(processLogs);
     if (dialBackExit != null) return dialBackExit;
 
-    final results = _Results();
+    final results = _Results(
+      runnerName,
+      testPath,
+      allSkippedPasses: allSkippedPasses,
+    );
     final suiteReady = Completer<Map<String, dynamic>?>();
 
     _inbound[0] = (data) => _onSuiteChannel(
@@ -1138,7 +1264,7 @@ class _IntegrationHarness {
     if (root != null) {
       await _driveSelectedTests(root, selection, groupTags, results, ceiling);
     } else {
-      results.recordError('suite did not load');
+      results.recordError('suite did not load: $testPath');
       for (final line in processLogs) {
         stderr.writeln('  $line');
       }
@@ -1172,6 +1298,11 @@ class _IntegrationHarness {
 
   void _onSocketMessage(dynamic raw) {
     final dynamic decoded = json.decode(raw as String);
+    if (decoded is Map && decoded['type'] == 'consoleError') {
+      stdout.writeln('[browser console] ${decoded['message']}');
+      _output?.writeln('[browser console] ${decoded['message']}');
+      return;
+    }
     if (decoded is Map && decoded['type'] == 'uncaughtError') {
       final void Function(Object?)? handler = _inbound[0];
       if (handler != null) handler(decoded);
@@ -1281,6 +1412,7 @@ class _IntegrationHarness {
         _lateErrors.entryCompleted();
       },
     );
+    _output = tracked.output;
 
     _send(testChannelId + 1, {'command': 'run', 'channel': tracked.outputId});
 
@@ -1288,6 +1420,7 @@ class _IntegrationHarness {
       completer: tracked.completer,
       ceiling: ceiling,
       reportName: reportName,
+      testPath: results.testPath,
       noteFailure: noteFailure,
     );
     // The inbound handler stays: an error can still arrive for this test.
@@ -1326,15 +1459,17 @@ class _IntegrationHarness {
     required Completer<void> completer,
     required Duration ceiling,
     required String reportName,
+    required String testPath,
     required void Function(TestFailureSummary) noteFailure,
   }) async {
     await completer.future.timeout(
       ceiling,
       onTimeout: () {
         final msg =
-            'test "$reportName" timed out after ${ceiling.inSeconds}s; '
+            'test "$reportName" of $testPath timed out after '
+            '${ceiling.inSeconds}s; '
             'killing ${_launcher.platformName} target.';
-        stderr.writeln('flutter_integration_test: $msg');
+        stderr.writeln('$runnerName: $msg');
         noteFailure(
           TestFailureSummary(
             message: msg,
@@ -1496,6 +1631,17 @@ bool integrationRunFailed({
 }) => failed > 0 || suiteError || (!emptySelection && passed + failed == 0);
 
 class _Results implements TestResultSink {
+  _Results(this.runnerName, this.testPath, {this.allSkippedPasses = false});
+
+  /// The rule that the messages name.
+  final String runnerName;
+
+  /// The test file, or the target of several.
+  final String testPath;
+
+  /// Whether a run whose tests are all skipped passes.
+  final bool allSkippedPasses;
+
   int passed = 0;
   int failed = 0;
   int skipped = 0;
@@ -1559,14 +1705,14 @@ class _Results implements TestResultSink {
   void recordError(String message) {
     _suiteError = true;
     stdout.writeln('  FAIL  (suite error): $message');
-    stderr.writeln('flutter_integration_test: $message');
+    stderr.writeln('$runnerName: $message');
   }
 
   bool get hasFailure => integrationRunFailed(
     passed: passed,
     failed: failed,
     suiteError: _suiteError,
-    emptySelection: _emptySelection,
+    emptySelection: _emptySelection || (allSkippedPasses && skipped > 0),
   );
 
   String summary() => summarizeTestResults(

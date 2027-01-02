@@ -52,7 +52,7 @@ Future<void> serveWebBundleRequest(
       return;
     }
 
-    await _serveBundleFile(request, file, relPath);
+    await serveBundleFile(request, file, relPath);
   } on FileSystemException {
     // The bundle file vanished or became unreadable mid-serve.
     await serveInternalError(response);
@@ -146,7 +146,7 @@ Future<bool> _serveFontManifest(
 }
 
 /// Serves one bundle file with its MIME type and no caching.
-Future<void> _serveBundleFile(
+Future<void> serveBundleFile(
   HttpRequest request,
   File file,
   String relPath,

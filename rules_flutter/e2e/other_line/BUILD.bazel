@@ -5,7 +5,7 @@ load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_option
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test", "flutter_test_group")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
-load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
+load("@rules_flutter//flutter:web.bzl", "flutter_web_app", "flutter_web_test")
 load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
@@ -79,6 +79,33 @@ flutter_test_group(
         "//conditions:default": [],
     }),
     tests = [":widget_test"],
+)
+
+# The test of the template again, in Chrome.
+flutter_web_test(
+    name = "widget_web_test",
+    package_name = "other_line",
+    main = "test/widget_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+# Fails on purpose: `e2e.yaml` runs it in Chrome and reads its message.
+flutter_web_test(
+    name = "failing_web_test",
+    package_name = "other_line",
+    main = "test/failing_test.dart",
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
 )
 
 flutter_web_app(

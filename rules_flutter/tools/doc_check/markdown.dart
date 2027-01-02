@@ -360,6 +360,12 @@ const Map<String, List<ForwardedRuleSpec>> defaultFlutterForwardedRules = {
       symbolName: 'flutter_web_bundle',
     ),
   ],
+  '//flutter:web.bzl#flutter_web_test': [
+    ForwardedRuleSpec(
+      fileLabel: '//flutter/private:flutter_web_test.bzl',
+      symbolName: 'flutter_web_test',
+    ),
+  ],
   '//flutter:windows.bzl#flutter_windows_runner_lib_gen': [
     ForwardedRuleSpec(
       fileLabel: '//flutter/private:flutter_windows_application.bzl',
