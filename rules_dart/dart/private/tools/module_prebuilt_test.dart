@@ -61,6 +61,9 @@ final class _Request {
   Uint8List runtime = Uint8List(0);
   String? reason;
 
+  /// The digest of the closure file when it is not that of its content.
+  Uint8List? sent;
+
   /// This request with 6 of its sources, for what is done to each part.
   _Request cut() {
     final _Request r = copy();
@@ -104,6 +107,12 @@ final class _Request {
       '$_module.env',
     ]);
 
+  /// This request in a configuration that a transition made.
+  _Request moved() => replaced(
+    'k8-fastbuild',
+    'k8-fastbuild-ST-1',
+  ).replaced('=|bin|', '=-ST-1|bin|');
+
   _Request copy() =>
       _Request([...start], [...arguments], [...closure], {...inputs})
         ..compiler = compiler
@@ -125,8 +134,10 @@ final class _Request {
 
   PrebuiltRequest? get prebuilt {
     // As Bazel does: the digest of the closure file is that of its content.
-    if (inputs.containsKey('$_module.kmod.closure')) {
-      inputs['$_module.kmod.closure'] = _digest('${closure.join('\n')}\n');
+    for (final String path in inputs.keys) {
+      if (path.endsWith('/flutter.flutter.kmod.closure')) {
+        inputs[path] = sent ?? _digest('${closure.join('\n')}\n');
+      }
     }
     reason = null;
     return prebuiltRequest(
@@ -258,10 +269,16 @@ void main(List<String> args) {
       expect(elsewhere.key, shared.key);
     });
 
-    for (final shared in [false, true]) {
+    for (final (bool shared, bool moved) in [
+      (false, false),
+      (true, false),
+      (true, true),
+    ]) {
       test('any change gives another key or none'
-          '${shared ? ', of a shared module too' : ''}', () {
-        final _Request recorded = shared ? counted().shared() : counted();
+          '${shared ? ', of a shared module too' : ''}'
+          '${moved ? ', behind a transition' : ''}', () {
+        final _Request plain = shared ? counted().shared() : counted();
+        final _Request recorded = moved ? plain.moved() : plain;
         final String base = recorded.key!;
         final seen = <String, String>{base: '$recorded'};
         var keys = 0;
@@ -453,6 +470,28 @@ void main(List<String> args) {
       }
       final _Request tool = recorded.replaced('k8-opt-exec', 'k8-opt-ST-1');
       expect(tool.key, base);
+    });
+
+    test('an output that a transition moved has the same key, if the closure '
+        'file names its configuration', () {
+      final _Request moved = recorded.moved();
+      expect(moved.key, base, reason: moved.reason);
+      expect(moved.prebuilt!.root, 'bazel-out/k8-fastbuild-ST-1');
+      for (final other in ['=|bin|', '=-ST-2|bin|', '=-ST-1|genfiles|']) {
+        final _Request r = moved.replaced('=-ST-1|bin|', other);
+        expect(r.key, isNull, reason: other);
+        expect(r.reason, contains('flutter.kmod.closure: --input-kmod'));
+      }
+      moved.sent = _digest('saved after Bazel read it');
+      expect(moved.key, isNull);
+      expect(moved.reason, contains('not what Bazel sent'));
+    });
+
+    test('the target of the module counts', () {
+      final _Request web = recorded.copy();
+      web.arguments[web.arguments.indexOf('--target') + 1] = 'dartdevc';
+      expect(web.key, isNotNull);
+      expect(web.key, isNot(base));
     });
 
     test('the request that fills a pack has the key of one that looks', () {
@@ -683,8 +722,8 @@ void main(List<String> args) {
         });
       });
 
-      test('a transitioned output', () {
-        final _Request r = recorded.replaced('k8-fastbuild', 'k8-ST-1');
+      test('an output outside bazel-out', () {
+        final _Request r = recorded.replaced('bazel-out/k8-fastbuild', 'out');
         expect(r.key, isNull);
         expect(r.reason, contains('the configuration of --output'));
       });

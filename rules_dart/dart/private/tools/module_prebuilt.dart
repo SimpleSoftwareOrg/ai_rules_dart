@@ -221,11 +221,12 @@ PrebuiltRequest _request(
 
   final String output = valueOf('--output');
   final String? root = RegExp('^bazel-out/[^/]+(?=/bin/)').stringMatch(output);
-  // The closure file names a module without the `-ST-` of its configuration.
-  if (root == null || root.contains('-ST-')) {
-    throw _NoKey('the configuration of --output: $output');
-  }
+  if (root == null) throw _NoKey('the configuration of --output: $output');
   final bin = '$root/bin/';
+  // The closure file names a module's configuration by what a transition added
+  // to its name: here only the one of the output counts.
+  final int transition = root.indexOf('-ST-');
+  final inClosure = '=${transition < 0 ? '' : root.substring(transition)}|bin|';
 
   // Bytes that are not UTF-8 all arrive as one character, so plain text only.
   String text(String value) =>
@@ -250,15 +251,22 @@ PrebuiltRequest _request(
   final String closure = valueOf('--closure-file');
   final List<String>? lines = readLines(closure)?.map(text).toList();
   if (lines == null) throw _NoKey('cannot read $closure');
+  final plainLines = <String>[];
   for (var i = 0; i < lines.length; i++) {
+    plainLines.add(lines[i]);
     if (lines[i].startsWith('-D') && lines[i].indexOf('=') > 2) continue;
     final String option = lines[i++];
     final String value = i < lines.length ? lines[i] : '-';
-    if (option == '--record' && !value.startsWith('-')) continue;
-    if (option != '--input-kmod' || !value.startsWith('=|bin|')) {
+    if (option == '--record' && !value.startsWith('-')) {
+      plainLines.add(value);
+      continue;
+    }
+    if (option != '--input-kmod' || !value.startsWith(inClosure)) {
       throw _NoKey('$closure: $option $value');
     }
-    final outline = '$bin${value.substring('=|bin|'.length)}';
+    final String below = value.substring(inClosure.length);
+    plainLines.add('=|bin|$below');
+    final outline = '$bin$below';
     reads('$outline/index.json');
     reads('$outline/outline.dill');
     outlines.add(outline);
@@ -328,6 +336,17 @@ PrebuiltRequest _request(
     }
     digests[name.startsWith(bin) ? inBin(name) : text(name)] = digest;
   });
+  if (transition >= 0) {
+    // The closure file counts as the one without a transition.
+    final sent = String.fromCharCodes(inputs[closure]!);
+    String digest(List<String> lines, String end) =>
+        _hex(sha256Of(utf8.encode('${lines.join('\n')}$end')));
+    final String end = const ['\n', ''].firstWhere(
+      (end) => digest(lines, end) == sent,
+      orElse: () => throw _NoKey('not what Bazel sent: $closure'),
+    );
+    digests[inBin(closure)] = digest(plainLines, end);
+  }
   final List<String> sorted = digests.keys.toList()..sort();
   final List<String> contents = [
     ...tools,
