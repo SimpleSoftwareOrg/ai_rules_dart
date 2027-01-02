@@ -54,7 +54,7 @@ load(
     "resolve_flutter_sdk_info",
     "sdk_dart_defines",
 )
-load("//flutter/private:debug_guard.bzl", "print_debug_notice")
+load("//flutter/private:debug_guard.bzl", "print_debug_notice", "print_unoptimized_wasm_notice")
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 load("//flutter/private:flutter_defines_files.bzl", "WEB_DEBUG_COMPILERS", "WEB_DEBUG_COMPILER_ATTR", "web_debug_compiler", "web_modules_transition")
@@ -69,9 +69,11 @@ load(
 )
 load(
     "//flutter/private:flutter_web_compile.bzl",
+    "UNOPTIMIZED_WASM_ATTR",
     "flutter_dart2js_action",
     "flutter_dart2js_cfe_action",
     "flutter_dart2wasm_action",
+    "leaves_wasm_unoptimized",
     "make_dart2js_cfe_request",
     "make_dart2js_request",
     "make_dart2wasm_request",
@@ -673,6 +675,9 @@ def _flutter_web_bundle_impl(ctx):
     uses_modules = _web_uses_modules(ctx, mode)
     if uses_modules:
         renderer = "canvaskit"
+    unoptimized_wasm = not uses_modules and leaves_wasm_unoptimized(ctx, mode)
+    if unoptimized_wasm:
+        print_unoptimized_wasm_notice(ctx)
     shake_icons = ctx.attr.tree_shake_icons and not is_debug
     shake_from_kernel = flutter_sdk_info.line.icon_tree_shaker == "const_finder"
 
@@ -713,6 +718,7 @@ def _flutter_web_bundle_impl(ctx):
         web_compile_inputs = web_compile_tool_inputs(flutter_sdk_info.dart_vm_files),
         web_guard_tool = ctx.executable._web_guard_tool,
         enable_experiments = ctx.attr.enable_experiments,
+        unoptimized_wasm = unoptimized_wasm,
         record_uses = shake_icons and not shake_from_kernel,
         js_fallback = ctx.attr.compiler == "dart2wasm" and resolve_web_js_fallback(ctx.attr.js_fallback, mode, ctx.attr.dump_info),
     )
@@ -746,6 +752,7 @@ def _flutter_web_bundle_impl(ctx):
     analyzable_info = _web_analyzable_info(ctx, lib_root)
     web_info = FlutterWebInfo(
         is_debug = is_debug,
+        unoptimized_wasm = unoptimized_wasm,
         package_config = dev_package_config,
         version_file = version_out.json,
     )
@@ -788,7 +795,7 @@ _WEB_APPLICATION_ATTRS["deps"] = attr.label_list(
     providers = [DartInfo],
     aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
-_WEB_APPLICATION_ATTRS.update(LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS)
+_WEB_APPLICATION_ATTRS.update(LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS | UNOPTIMIZED_WASM_ATTR)
 _WEB_APPLICATION_ATTRS["default_flavor"] = attr.string(
     default = "",
     doc = "The `default-flavor` of the project's `pubspec.yaml`: defines " +

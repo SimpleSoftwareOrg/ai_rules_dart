@@ -62,6 +62,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//flutter:test_snapshot` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:test_snapshot_kind` | `string_flag` | `"auto"` | stable |
 | `@rules_flutter//flutter:test_track_widget_creation` | `bool_flag` | `True` | stable |
+| `@rules_flutter//flutter:unoptimized_wasm` | `bool_flag` | `False` | experimental |
 | `@rules_flutter//flutter:web_debug_compiler` | `string_flag` | `"same"` | experimental |
 
 ## Symbols

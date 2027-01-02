@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//flutter:providers.bzl", "FlutterWebInfo")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo")
 load("//flutter/private:flutter_web_application.bzl", "flutter_web_bundle")
 load(
@@ -964,6 +965,60 @@ _web_conditional_icon_test = analysistest.make(
         "//command_line_option:compilation_mode": "opt",
         str(Label("//flutter:profile")): False,
     },
+)
+
+def _unoptimized_wasm_test_impl(ctx):
+    """`//flutter:unoptimized_wasm` ships the module dart2wasm generated, and marks the bundle.
+
+    The dart2wasm action stays the release build's: it writes the same
+    `_wasm_unoptimized/` files, and `-o` still names the shipped module, which
+    is a link to the generated one here.
+    """
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    wasm = _action(env, "FlutterDart2Wasm")
+    if wasm == None:
+        return analysistest.end(env)
+    runs = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterWasmOpt"]
+    asserts.equals(env, 0, len(runs), "wasm-opt is left out")
+    generated = [f.short_path for f in wasm.outputs.to_list() if "_wasm_unoptimized/main.dart.wasm" in f.short_path]
+    asserts.equals(env, ctx.attr.modules, len(generated), "generated module files: %s" % generated)
+    links = [
+        a
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "Symlink" and "_wasm/main.dart.wasm" in a.outputs.to_list()[0].short_path
+    ]
+    asserts.equals(env, sorted(generated), sorted([a.inputs.to_list()[0].short_path for a in links]))
+    asserts.true(env, any([a.endswith("_wasm/main.dart.wasm") for a in wasm.argv]), "%s" % wasm.argv)
+    asserts.true(env, target[FlutterWebInfo].unoptimized_wasm, "the bundle is marked")
+    return analysistest.end(env)
+
+_OPT_UNOPTIMIZED = {
+    "//command_line_option:compilation_mode": "opt",
+    str(Label("//flutter:profile")): False,
+    str(Label("//flutter:unoptimized_wasm")): True,
+}
+
+_unoptimized_wasm_test = analysistest.make(
+    _unoptimized_wasm_test_impl,
+    attrs = {"modules": attr.int(doc = "How many files dart2wasm generates: the module, and its map.", default = 1)},
+    config_settings = _OPT_UNOPTIMIZED,
+)
+
+def _not_unoptimized_test_impl(ctx):
+    """A bundle that has no `wasm-opt` run to leave out is not marked."""
+    env = analysistest.begin(ctx)
+    asserts.false(env, analysistest.target_under_test(env)[FlutterWebInfo].unoptimized_wasm)
+    return analysistest.end(env)
+
+_unoptimized_wasm_js_test = analysistest.make(_not_unoptimized_test_impl, config_settings = _OPT_UNOPTIMIZED)
+_unoptimized_wasm_dbg_test = analysistest.make(
+    _not_unoptimized_test_impl,
+    config_settings = _OPT_UNOPTIMIZED | {"//command_line_option:compilation_mode": "dbg"},
+)
+_unoptimized_wasm_default_test = analysistest.make(
+    _not_unoptimized_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "opt"},
 )
 
 def _dump_info_test_impl(ctx):
@@ -1984,6 +2039,27 @@ def web_test_suite(name):
     _wasm_opt_source_map_test(
         name = name + "_wasm_opt_source_map",
         target_under_test = ":_web_map_fixture",
+    )
+    _unoptimized_wasm_test(
+        name = name + "_unoptimized_wasm",
+        target_under_test = ":_web_fixture",
+    )
+    _unoptimized_wasm_test(
+        name = name + "_unoptimized_wasm_source_map",
+        modules = 2,
+        target_under_test = ":_web_map_fixture",
+    )
+    _unoptimized_wasm_js_test(
+        name = name + "_unoptimized_wasm_js",
+        target_under_test = ":_web_dump_info_js_fixture",
+    )
+    _unoptimized_wasm_dbg_test(
+        name = name + "_unoptimized_wasm_dbg",
+        target_under_test = ":_web_fixture",
+    )
+    _unoptimized_wasm_default_test(
+        name = name + "_unoptimized_wasm_default",
+        target_under_test = ":_web_fixture",
     )
     _no_wasm_opt_at_level_0_test(
         name = name + "_no_wasm_opt_at_level_0",

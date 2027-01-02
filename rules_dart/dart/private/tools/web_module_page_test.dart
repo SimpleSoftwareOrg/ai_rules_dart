@@ -13,7 +13,7 @@ const WebModuleSdk _sdk = (
   stackTraceMapper: 'sdk/dart_stack_trace_mapper.js',
 );
 
-/// A module of one file, `<name>.js`.
+/// A module of one file, `<name>.js`, whose libraries all have [imports].
 WebModule _module(
   String name, {
   required List<String> libraries,
@@ -23,8 +23,7 @@ WebModule _module(
   files: [
     WebModuleFile(
       url: '$name/$name.js',
-      libraries: libraries,
-      imports: imports,
+      libraries: {for (final library in libraries) library: imports},
     ),
   ],
 );
@@ -73,8 +72,7 @@ void _filesOfProgramTests() {
       _pageFault(
         allOf(
           contains('package:base/base.dart is in none of the 1 web modules'),
-          contains('app imports it (app/app.js'),
-          contains('package:app/main.dart'),
+          contains('package:app/main.dart of app imports it (app/app.js)'),
         ),
       ),
     );
@@ -100,8 +98,7 @@ void _filesOfProgramTests() {
         for (final path in ['0.js', '1.js'])
           WebModuleFile(
             url: 'twice/$path',
-            libraries: ['package:twice/a.dart'],
-            imports: [],
+            libraries: {'package:twice/a.dart': []},
           ),
       ],
     );
@@ -134,6 +131,49 @@ void _filesOfProgramTests() {
     );
   });
 
+  test('leaves out what only a neighbour in a loaded file imports', () {
+    final WebModule heavy = _module('heavy', libraries: ['h:h']);
+    final tools = WebModule(
+      name: 'tools',
+      files: [
+        WebModuleFile(
+          url: 'tools/0.js',
+          libraries: {
+            't:used': ['t:inner'],
+            't:inner': [],
+            't:unused': ['h:h', 'package:nowhere/nowhere.dart'],
+          },
+        ),
+      ],
+    );
+    final WebModule app = _module(
+      'app',
+      libraries: ['a:a'],
+      imports: ['t:used'],
+    );
+    expect(filesOfProgram([heavy, tools, app], 'a:a').map((f) => f.url), [
+      'tools/0.js',
+      'app/app.js',
+    ]);
+  });
+
+  test('follows libraries of one file to another', () {
+    final pair = WebModule(
+      name: 'pair',
+      files: [
+        WebModuleFile(
+          url: 'pair/0.js',
+          libraries: {
+            'p:a': ['p:b'],
+            'p:b': ['p:c'],
+          },
+        ),
+        WebModuleFile(url: 'pair/1.js', libraries: {'p:c': []}),
+      ],
+    );
+    expect(filesOfProgram([pair], 'p:a'), hasLength(2));
+  });
+
   test('follows libraries that import each other', () {
     final WebModule a = _module('a', libraries: ['a:a'], imports: ['b:b']);
     final WebModule b = _module('b', libraries: ['b:b'], imports: ['a:a']);
@@ -146,21 +186,26 @@ void _parseTests() {
 
   test('reads the files of an index', () {
     final WebModule module = parse(
-      '{"files": [{"path": "0.js", "libraries": ["a:a"], "imports": ["b:b"]}]}',
+      '{"files": [{"path": "0.js", "libraries": {"a:a": ["b:b"]}}]}',
     );
     expect(module.files.single.url, 'u/m/0.js');
-    expect(module.files.single.libraries, ['a:a']);
-    expect(module.files.single.imports, ['b:b']);
+    expect(module.files.single.libraries, {
+      'a:a': ['b:b'],
+    });
   });
 
   for (final (text, fault) in [
     ('{', 'malformed'),
     ('[]', '"files" is not a list'),
     ('{"files": [1]}', 'a file is not an object'),
-    ('{"files": [{"libraries": [], "imports": []}]}', 'a file has no "path"'),
+    ('{"files": [{"libraries": {}}]}', 'a file has no "path"'),
     (
       '{"files": [{"path": "0.js", "libraries": []}]}',
-      '"imports" of 0.js is not a list of library URIs',
+      '"libraries" of 0.js is not an object',
+    ),
+    (
+      '{"files": [{"path": "0.js", "libraries": {"a:a": [1]}}]}',
+      'the imports of a:a are not a list of library URIs',
     ),
   ]) {
     test('refuses $text', () {
@@ -233,12 +278,12 @@ void _layOutTests() {
     }
     write(
       '../dep/dep.web.jsmod/index.json',
-      '{"files": [{"path": "0.js", "libraries": ["b:b"], "imports": []}]}',
+      '{"files": [{"path": "0.js", "libraries": {"b:b": []}}]}',
     );
     write('../dep/dep.web.jsmod/0.js', 'dep');
     write(
       't.web.jsmod/index.json',
-      '{"files": [{"path": "0.js", "libraries": ["a:a"], "imports": ["b:b"]}]}',
+      '{"files": [{"path": "0.js", "libraries": {"a:a": ["b:b"]}}]}',
     );
 
     final served = Directory('${root.path}/served');
@@ -299,13 +344,12 @@ void _toolTests() {
     File('${root.path}/a=b/index.json')
       ..createSync(recursive: true)
       ..writeAsStringSync(
-        '{"files": [{"path": "0.js", "libraries": ["a:a"], '
-        '"imports": ["b:b"]}]}',
+        '{"files": [{"path": "0.js", "libraries": {"a:a": ["b:b"]}}]}',
       );
     File('${root.path}/b/index.json')
       ..createSync(recursive: true)
       ..writeAsStringSync(
-        '{"files": [{"path": "0.js", "libraries": ["b:b"], "imports": []}]}',
+        '{"files": [{"path": "0.js", "libraries": {"b:b": []}}]}',
       );
   });
   tearDown(() => root.deleteSync(recursive: true));

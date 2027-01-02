@@ -1,13 +1,20 @@
 """Implementation of the dart_web_test rule.
 
-Compiles a `package:test` suite with dart2js and runs it in the pinned
-headless Chrome. The compiled suite is laid out where `package:test`'s
+Compiles a `package:test` suite to JavaScript and runs it in the pinned
+headless Chrome: as one program with dart2js, or as web modules with
+`dartdevc` (`compiler`). The suite is laid out where `package:test`'s
 `--precompiled` browser runner expects it, and the VM test runner launches
 that runner with `-p chrome` and the pinned browser.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartInfo", "DartTestRunnerInfo")
-load("//dart/private:build_settings.bzl", "EXTRA_DART_DEFINES_ATTR")
+load(
+    "//dart/private:build_settings.bzl",
+    "WEB_TEST_COMPILER_ATTR",
+    "resolve_web_test_compiler",
+    "web_test_deps_transition",
+)
 load(
     "//dart/private:common.bzl",
     "STABLE_SCHEME",
@@ -18,11 +25,16 @@ load(
     "runfiles_path",
 )
 load("//dart/private:dart_info.bzl", "dart_analyzable_info")
+load("//dart/private:dart_kernel.bzl", "entry_source_uri")
 load("//dart/private:dart_web_application.bzl", "dart_web_compile_action")
+load("//dart/private:dart_web_module.bzl", "WEB_MODULE_ATTRS", "dart_web_entry_module", "dart_web_module_aspect")
+load("//dart/private:entry_point.bzl", "entry_point_library")
+load("//dart/private:executable_package.bzl", "executable_package")
 load("//dart/private:package_files.bzl", "collect_transitive_package_files")
 load("//dart/private:semver.bzl", "parse_semver")
 load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
 load("//dart/private:test_package_roots.bzl", "write_package_roots")
+load("//dart/private:web_modules.bzl", "DartWebModuleSdkInfo", "write_web_modules_spec")
 
 visibility(["//dart/..."])
 
@@ -96,17 +108,58 @@ def _test_runner(ctx, packages, dart_sdk_info):
         ) % (ctx.label, _MIN_TEST_VERSION, version, _MIN_TEST_VERSION))
     return runner
 
-def _dart_web_test_impl(ctx):
-    packages = collect_packages(ctx.attr.deps)
+def _write_bootstrap(ctx, import_path):
     bootstrap = ctx.actions.declare_file(ctx.label.name + ".browser_test.dart")
     ctx.actions.write(
         output = bootstrap,
         content = _BOOTSTRAP.format(
             test = ctx.file.main.short_path,
-            import_path = "%s:///src/%s" % (STABLE_SCHEME, ctx.file.main.short_path),
+            import_path = import_path,
         ),
     )
+    return bootstrap
 
+def _web_modules_program(ctx):
+    """Compiles the suite's entry module against those of its `deps`.
+
+    The sources keep the URIs of the kernel modules' compile, so the bootstrap
+    imports the test by the one it has there: its path, or the `package:` URI
+    when a library in `deps` lists it.
+
+    Args:
+      ctx: The rule context.
+
+    Returns:
+      `struct(env, files)`, as `_web_test_providers` takes them.
+    """
+    main = ctx.file.main
+    own_files = [main] + [f for f in ctx.files.srcs if f != main]
+    library = entry_point_library(main, ctx.attr.deps)
+    program = dart_web_entry_module(
+        ctx,
+        executable_package(ctx, own_files),
+        own_files,
+        own_defines = ctx.attr.defines,
+        bootstrap = _write_bootstrap(ctx, library.uri if library != None else entry_source_uri(main.short_path)),
+    )
+    spec = write_web_modules_spec(ctx, program.entry, program.transitive_modules, ctx.attr._web_module_sdk[DartWebModuleSdkInfo])
+    return struct(
+        env = {"RULES_DART_TEST_WEB_MODULES": runfiles_path(spec.spec, ctx.workspace_name)},
+        files = depset([spec.spec], transitive = [spec.files]),
+    )
+
+def _dart_web_test_impl(ctx):
+    packages = collect_packages(ctx.attr.deps)
+    compiler = resolve_web_test_compiler(
+        ctx.attr.compiler,
+        ctx.attr._web_test_compiler_setting[BuildSettingInfo].value,
+        ctx.var["COMPILATION_MODE"],
+    )
+    if compiler == "dartdevc":
+        program = _web_modules_program(ctx)
+        return _web_test_providers(ctx, packages, program_env = program.env, program_files = program.files)
+
+    bootstrap = _write_bootstrap(ctx, "%s:///src/%s" % (STABLE_SCHEME, ctx.file.main.short_path))
     precompiled = ctx.actions.declare_directory(ctx.label.name + ".precompiled")
     dart_web_compile_action(
         ctx,
@@ -119,18 +172,18 @@ def _dart_web_test_impl(ctx):
         _test_path(ctx) + ".browser_test.dart.js",
         deferred_in_default_outputs = True,
     )
-    return web_test_providers(
+    return _web_test_providers(
         ctx,
         packages,
         program_env = {"RULES_DART_TEST_PRECOMPILED": runfiles_path(precompiled, ctx.workspace_name)},
         program_files = depset([precompiled]),
     )
 
-def web_test_providers(ctx, packages, program_env, program_files):
+def _web_test_providers(ctx, packages, program_env, program_files):
     """Declares the launcher of a compiled browser test and returns its providers.
 
     Args:
-      ctx: The rule context, carrying `DART_WEB_TEST_RUN_ATTRS`.
+      ctx: The rule context, carrying `_DART_WEB_TEST_ATTRS`.
       packages: The `DartPackageInfo` records the test's compile resolves against.
       program_env: The launcher's variable that names the compiled test.
       program_files: The depset of files the test's page loads, for the runfiles.
@@ -195,7 +248,7 @@ def web_test_providers(ctx, packages, program_env, program_files):
         dart_analyzable_info(deps = ctx.attr.deps, srcs = [ctx.file.main] + ctx.files.srcs),
     ]
 
-DART_WEB_TEST_RUN_ATTRS = {
+_DART_WEB_TEST_ATTRS = {
     "main": attr.label(
         doc = "The Dart test file to run in the browser. Must contain a top-level `main()` function and use `package:test`.",
         mandatory = True,
@@ -204,10 +257,6 @@ DART_WEB_TEST_RUN_ATTRS = {
     "srcs": attr.label_list(
         doc = "Additional Dart source files that are part of this test's package but not reachable via `deps`.",
         allow_files = [".dart"],
-    ),
-    "deps": attr.label_list(
-        doc = "`dart_library` targets this test depends on. Must include `package:test` directly; `package:test` 1.34.0 or newer is required.",
-        providers = [DartInfo],
     ),
     "data": attr.label_list(
         doc = "Additional files added to the test's runfiles.",
@@ -240,11 +289,28 @@ DART_WEB_TEST_RUN_ATTRS = {
         executable = True,
         cfg = "exec",
     ),
-} | WINDOWS_CONSTRAINT_ATTR
-
-_DART_WEB_TEST_ATTRS = DART_WEB_TEST_RUN_ATTRS | {
+    "compiler": attr.string(
+        doc = """Experimental. What compiles the test to JavaScript: `dart2js` compiles the test and all of its dependencies as one program. `dartdevc`, the compiler \
+of `flutter run -d chrome`, compiles each `dart_library` to a module of its \
+own that all tests share, so an edit compiles one library, not one program for each test. `auto` \
+takes the setting `--@rules_dart//dart:web_test_compiler`, and `dart2js` under `-c opt`. The two \
+compilers differ in a few error texts and types: see "Browser tests" in the testing guide.""",
+        default = "auto",
+        values = ["auto", "dart2js", "dartdevc"],
+    ),
     "defines": attr.string_list(
-        doc = "Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag on the build-time dart2js compile, so `String.fromEnvironment` resolves to it.",
+        doc = "Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag on the build-time compile, so `String.fromEnvironment` resolves to it. With `dartdevc` they are the environment of every module of the test, so two tests with equal `defines` share their modules.",
+    ),
+    "deps": attr.label_list(
+        doc = "`dart_library` targets this test depends on. Must include `package:test` directly; `package:test` 1.34.0 or newer is required.",
+        providers = [DartInfo],
+        aspects = [dart_web_module_aspect],
+        cfg = web_test_deps_transition,
+    ),
+    "_web_module_sdk": attr.label(
+        doc = "The SDK files the page of a test on web modules loads first.",
+        default = Label("//dart/internal:web_module_sdk"),
+        providers = [DartWebModuleSdkInfo],
     ),
     "_web_compile_tool": attr.label(
         doc = "Executable compiling the test to JavaScript. Defaults to `//dart/private/tools:web_compile_runner`.",
@@ -252,10 +318,10 @@ _DART_WEB_TEST_ATTRS = DART_WEB_TEST_RUN_ATTRS | {
         executable = True,
         cfg = "exec",
     ),
-} | EXTRA_DART_DEFINES_ATTR
+} | WEB_MODULE_ATTRS | WEB_TEST_COMPILER_ATTR | WINDOWS_CONSTRAINT_ATTR
 
 _DART_WEB_TEST_DOC = (
-    "Compiles a `package:test` suite to JavaScript with dart2js and runs it in " +
+    "Compiles a `package:test` suite to JavaScript and runs it in " +
     "the pinned headless Chrome, so tests using `package:web` or " +
     "`dart:js_interop` run without a browser on the machine. `deps` must " +
     "include `package:test` 1.34.0 or newer directly. Chrome runs with " +

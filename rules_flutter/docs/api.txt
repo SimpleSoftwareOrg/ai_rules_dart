@@ -906,6 +906,7 @@
 @rules_flutter//flutter:providers.bzl FlutterSdkInfo provider
 @rules_flutter//flutter:providers.bzl FlutterWebInfo field is_debug
 @rules_flutter//flutter:providers.bzl FlutterWebInfo field package_config
+@rules_flutter//flutter:providers.bzl FlutterWebInfo field unoptimized_wasm
 @rules_flutter//flutter:providers.bzl FlutterWebInfo field version_file
 @rules_flutter//flutter:providers.bzl FlutterWebInfo provider
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field hdrs
@@ -1230,6 +1231,7 @@ flag @rules_flutter//flutter:test_bundle_hub_packages bool_flag default=False
 flag @rules_flutter//flutter:test_snapshot bool_flag default=True
 flag @rules_flutter//flutter:test_snapshot_kind string_flag default="auto"
 flag @rules_flutter//flutter:test_track_widget_creation bool_flag default=True
+flag @rules_flutter//flutter:unoptimized_wasm bool_flag default=False [experimental]
 flag @rules_flutter//flutter:web_debug_compiler string_flag default="same" [experimental]
 
 # Output groups (by hand): output_group <rule or macro> <group>

@@ -28,8 +28,8 @@
 //    import URIs, in the format `dartDevEmbedder` loads (the library bundles of
 //    `dartdevc --modules=ddc --canary`, with assertions), each with its source
 //    map beside it (`<path>.map`, its sources named by their import URI). The
-//    `index.json` lists under `files` the `path` of each, its `libraries` and
-//    the `imports` other files define, but for `dart:` libraries. An entry's
+//    `index.json` lists under `files` the `path` of each and its `libraries`,
+//    each with the libraries it imports, but for `dart:` ones. An entry's
 //    module has the same form (see `web_module.dart`).
 //  * the source text (`--output-texts`, one file; see `lib/kernel_text.dart`),
 //    which `kernel_link` puts into the kernels of a program that a debugger
@@ -4256,19 +4256,22 @@ class Compiler {
     });
     final index = <Map<String, Object>>[];
     for (var i = 0; i < libraries.length; i += webLibrariesPerFile) {
-      final Set<Library> inFile = libraries
-          .sublist(i, min(i + webLibrariesPerFile, libraries.length))
-          .toSet();
+      final List<Library> inFile = libraries.sublist(
+        i,
+        min(i + webLibrariesPerFile, libraries.length),
+      );
       index.add({
         'path': '${i ~/ webLibrariesPerFile}.js',
-        'libraries': [for (final library in inFile) '${library.importUri}'],
-        'imports': {
+        // By library, not by file: a page that needs one library of a file
+        // must not load what its neighbours import.
+        'libraries': {
           for (final library in inFile)
-            for (final LibraryDependency dependency in library.dependencies)
-              if (!dependency.targetLibrary.importUri.isScheme('dart') &&
-                  !inFile.contains(dependency.targetLibrary))
-                '${dependency.targetLibrary.importUri}',
-        }.toList()..sort(),
+            '${library.importUri}': {
+              for (final LibraryDependency dependency in library.dependencies)
+                if (!dependency.targetLibrary.importUri.isScheme('dart'))
+                  '${dependency.targetLibrary.importUri}',
+            }.toList()..sort(),
+        },
       });
     }
     File('$output/index.json').writeAsStringSync(
