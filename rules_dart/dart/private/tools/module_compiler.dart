@@ -23,6 +23,14 @@
 //    the directory on each request, so per-component files cost an edit more
 //    than the kernel it changed. An entry's module is one kernel, `entry.dill`,
 //    which keeps its source text.
+//    For the web (`--target dartdevc`) the directory holds JavaScript instead:
+//    files of `webLibrariesPerFile` libraries each, in the order of their
+//    import URIs, in the format `dartDevEmbedder` loads (the library bundles of
+//    `dartdevc --modules=ddc --canary`, with assertions), each with its source
+//    map beside it (`<path>.map`, its sources named by their import URI). The
+//    `index.json` lists under `files` the `path` of each, its `libraries` and
+//    the `imports` other files define, but for `dart:` libraries. An entry's
+//    module has the same form (see `web_module.dart`).
 //  * the source text (`--output-texts`, one file; see `lib/kernel_text.dart`),
 //    which `kernel_link` puts into the kernels of a program that a debugger
 //    attaches to.
@@ -151,6 +159,7 @@ import 'package:_fe_analyzer_shared/src/scanner/token.dart' show Token;
 import 'package:_fe_analyzer_shared/src/util/libraries_specification.dart'
     show Importability;
 import 'package:build_integration/file_system/multi_root.dart';
+import 'package:dev_compiler/dev_compiler.dart' show DevCompilerTarget;
 import 'package:front_end_compat/front_end_compat.dart';
 import 'package:front_end/src/api_prototype/file_system.dart';
 import 'package:front_end/src/api_prototype/incremental_kernel_generator.dart'
@@ -188,6 +197,7 @@ import 'lib/kernel_text.dart';
 import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
 import 'package_config.dart' show materializePackageConfig;
+import 'web_module.dart';
 
 const _tool = 'module_compiler';
 const _entryDill = 'entry.dill';
@@ -435,6 +445,11 @@ class Request {
       }
     }
     defines = {...fromFiles, ...defines};
+    // As dartdevc states it, for the assertions it compiles in.
+    if (web) defines['dart.web.assertions_enabled'] = 'true';
+    if (web && nativeAssets != null) {
+      throw const FormatException('a web module has no native assets.');
+    }
   }
 
   static String? _binRootOf(String? path) {
@@ -487,6 +502,10 @@ class Request {
   final List<String> arguments;
 
   String target = 'vm';
+
+  /// Whether the module is JavaScript for the web (see `web_module.dart`).
+  bool get web => target == 'dartdevc';
+
   String? platform;
   String? packages;
   String scheme = 'org-dartlang-root';
@@ -710,7 +729,7 @@ mixin _ProductRecording on VmTarget {
 /// redirecting factory, a `noSuchMethod` forwarder) be an evaluated constant.
 /// While mixins are copied into the classes that apply them, their members have
 /// the bodies they had before the VM's target lowered them.
-mixin _ReusedAsWritten on VmTarget {
+mixin _ReusedAsWritten on Target {
   /// The tracker's name for the parameter, private in the SDK's
   /// `track_widget_constructor_locations.dart`.
   static const _parameter = r'$creationLocationd_0dea112b090073317d4';
@@ -724,14 +743,6 @@ mixin _ReusedAsWritten on VmTarget {
   /// The libraries with a function in [_written]: saved together with it, for
   /// a library node that is compiled once and replaced when it changes.
   final Expando<bool> _hasWrittenLib = Expando();
-
-  /// What gives the members of a class that can be mixed in the bodies they
-  /// had before the target's transformations.
-  final Expando<void Function() Function()> _unlowered = Expando();
-
-  /// The libraries with an external instance member in a class that can be
-  /// mixed in, noted before the target gives the member a body.
-  final Expando<bool> _externalInMixin = Expando();
 
   List<Library> _reused = const [];
 
@@ -762,11 +773,14 @@ mixin _ReusedAsWritten on VmTarget {
   /// that can be mixed in. The target gives the member a body, takes its
   /// annotation away and adds a static one that the body calls: a class that
   /// mixes it in later would call the static member of the mixin, not its own.
-  bool hasExternalInMixin(Library library) =>
-      _externalInMixin[library] ?? false;
+  bool hasExternalInMixin(Library library) => false;
 
   /// Whether [library] has a default value that is not as it was written.
   bool hasWrittenDefaults(Library library) => _hasWrittenLib[library] ?? false;
+
+  /// Gives [libraries] the covariance checks they were written with. Returns
+  /// what undoes it.
+  void Function() showChecks(Iterable<Library> libraries) => () {};
 
   /// Undoes [showAsWritten], but for the bodies of mixins.
   void showAsCompiled() {
@@ -824,6 +838,23 @@ mixin _ReusedAsWritten on VmTarget {
       changedStructureNotifier: changedStructureNotifier,
     );
   }
+}
+
+/// While mixins are copied into the classes that apply them, gives the members
+/// of the mixins of reused libraries the bodies they had before the VM's target
+/// lowered them (see [_ReusedAsWritten]).
+mixin _MixinsAsWritten on VmTarget, _ReusedAsWritten {
+  /// What gives the members of a class that can be mixed in the bodies they
+  /// had before the target's transformations.
+  final Expando<void Function() Function()> _unlowered = Expando();
+
+  /// The libraries with an external instance member in a class that can be
+  /// mixed in, noted before the target gives the member a body.
+  final Expando<bool> _externalInMixin = Expando();
+
+  @override
+  bool hasExternalInMixin(Library library) =>
+      _externalInMixin[library] ?? false;
 
   @override
   void performModularTransformationsOnLibraries(
@@ -925,13 +956,128 @@ mixin _ReusedAsWritten on VmTarget {
 }
 
 class _RecordingVmTarget extends VmTarget
-    with _ProductRecording, _ReusedAsWritten {
+    with _ProductRecording, _ReusedAsWritten, _MixinsAsWritten {
   _RecordingVmTarget(super.flags);
 }
 
 class _RecordingFlutterTarget extends FlutterTarget
-    with _ProductRecording, _ReusedAsWritten {
+    with _ProductRecording, _ReusedAsWritten, _MixinsAsWritten {
   _RecordingFlutterTarget(super.flags);
+}
+
+/// The target of a web module. It copies no mixin, but takes the covariance
+/// checks away that the private members of a library need not make: a reused
+/// library has them while types are inferred, and an outline has them always,
+/// as whether one is needed follows from the bodies.
+class _WebTarget extends DevCompilerTarget with _ReusedAsWritten {
+  _WebTarget(super.flags);
+
+  /// What sets the checks that the target took away from a library.
+  final Expando<List<void Function(bool)>> _checks = Expando();
+
+  @override
+  void showAsWritten(
+    Iterable<Library> libraries, {
+    required bool trackWidgetCreation,
+  }) {
+    super.showAsWritten(libraries, trackWidgetCreation: trackWidgetCreation);
+    _undo.add(showChecks(libraries));
+  }
+
+  @override
+  void Function() showChecks(Iterable<Library> libraries) {
+    final checks = [for (final library in libraries) ...?_checks[library]];
+    void set(bool value) {
+      for (final check in checks) {
+        check(value);
+      }
+    }
+
+    set(true);
+    return () => set(false);
+  }
+
+  @override
+  void performModularTransformationsOnLibraries(
+    Component component,
+    CoreTypes coreTypes,
+    ClassHierarchy hierarchy,
+    List<Library> libraries,
+    Map<String, String>? environmentDefines,
+    DiagnosticReporter diagnosticReporter,
+    ReferenceFromIndex? referenceFromIndex, {
+    void Function(String msg)? logger,
+    ChangedStructureNotifier? changedStructureNotifier,
+  }) {
+    final written = {
+      for (final library in libraries) library: _covariantIn(library),
+    };
+    super.performModularTransformationsOnLibraries(
+      component,
+      coreTypes,
+      hierarchy,
+      libraries,
+      environmentDefines,
+      diagnosticReporter,
+      referenceFromIndex,
+      logger: logger,
+      changedStructureNotifier: changedStructureNotifier,
+    );
+    written.forEach((library, checks) {
+      _checks[library] = [
+        for (final (:get, :set) in checks)
+          if (!get()) set,
+      ];
+    });
+  }
+
+  /// Each covariance check of a private instance member of [library].
+  static List<({bool Function() get, void Function(bool) set})> _covariantIn(
+    Library library,
+  ) {
+    final checks = <({bool Function() get, void Function(bool) set})>[];
+    void note(bool Function() get, void Function(bool) set) {
+      if (get()) checks.add((get: get, set: set));
+    }
+
+    for (final Class declared in library.classes) {
+      for (final Field field in declared.fields) {
+        if (!field.name.isPrivate) continue;
+        note(
+          () => field.isCovariantByClass,
+          (value) => field.isCovariantByClass = value,
+        );
+        note(
+          () => field.isCovariantByDeclaration,
+          (value) => field.isCovariantByDeclaration = value,
+        );
+      }
+      for (final Procedure procedure in declared.procedures) {
+        if (!procedure.name.isPrivate) continue;
+        final FunctionNode function = procedure.function;
+        for (final parameter in [
+          ...function.positionalParameters,
+          ...function.namedParameters,
+        ]) {
+          note(
+            () => parameter.isCovariantByClass,
+            (value) => parameter.isCovariantByClass = value,
+          );
+          note(
+            () => parameter.isCovariantByDeclaration,
+            (value) => parameter.isCovariantByDeclaration = value,
+          );
+        }
+        for (final TypeParameter parameter in function.typeParameters) {
+          note(
+            () => parameter.isCovariantByClass,
+            (value) => parameter.isCovariantByClass = value,
+          );
+        }
+      }
+    }
+    return checks;
+  }
 }
 
 /// Whether `--track-widget-creation` made a class of [library] implement
@@ -2353,6 +2499,7 @@ class Compiler {
     Target newTarget() => switch (r.target) {
       'vm' => _RecordingVmTarget(flags),
       'flutter' => _RecordingFlutterTarget(flags),
+      'dartdevc' => _WebTarget(flags),
       _ => throw FormatException('unknown target: ${r.target}'),
     };
     final String stateKey = r.stateKey;
@@ -3068,7 +3215,16 @@ class Compiler {
             continue;
           }
           // Nothing is kept: the module is empty.
-          await _write(r, component, [], leftOut, fileSystem, fileOf);
+          await _write(
+            r,
+            component,
+            [],
+            leftOut,
+            fileSystem,
+            fileOf,
+            result: result,
+            target: target,
+          );
           _writeUnused(r, const []);
           if (r.envRecord != null) _recordNothingUsed(r);
           timing?.lap('write');
@@ -3403,6 +3559,8 @@ class Compiler {
             keep: moduleId != null,
             closure: closure,
             stripped: module?.stripped ?? const {},
+            result: result,
+            target: target,
           );
         });
       } on _NotInGroups catch (e) {
@@ -3567,7 +3725,7 @@ class Compiler {
                 if (!(module?.stripped.contains(library) ?? false)) library,
             ];
             if (toStrip.isNotEmpty) {
-              _stripBodies(toStrip, component);
+              _stripBodies(toStrip, component, mixins: r.web);
               compactHeap();
             }
             finalStripped = Set.identity()..addAll(own);
@@ -3919,11 +4077,18 @@ class Compiler {
         _makeStable(component, done, fileOf);
         component.setMainMethodAndMode(null, true);
         written ??= _Written(component);
-        _writeGroup(component, done, written!, [
+        final textless = [
           if (!r.embedSources)
             for (final library in [...libraries, ...done])
               ..._filesOf(library, fileOf),
-        ]);
+        ];
+        if (r.web) {
+          written!.groups.addAll(
+            _compileWeb(component, done, result, textless, remember: true),
+          );
+        } else {
+          _writeGroup(component, done, written!, textless);
+        }
       });
       for (final library in done) {
         uses[library] = _LibraryUses()
@@ -3937,7 +4102,7 @@ class Compiler {
                 if (cycle.length == 1) cycle.single,
             ]
           : done;
-      _stripBodies(noMore, component);
+      _stripBodies(noMore, component, mixins: r.web);
       stripped.addAll(noMore);
       libraries.addAll(done);
       compactHeap();
@@ -3990,10 +4155,137 @@ class Compiler {
     });
   }
 
+  /// Compiles each of [libraries] to JavaScript, but for those of which
+  /// [before] holds what a compile of the same would give (see [_Kept]). With
+  /// [remember], what each depends on is noted, for the next write.
+  Map<Library, _Kept> _compileWeb(
+    Component component,
+    List<Library> libraries,
+    IncrementalCompilerResult result,
+    Iterable<Uri> textless, {
+    required bool remember,
+    Map<Library, _Kept> before = const {},
+    Set<Library> reused = const {},
+    Set<Library> stripped = const {},
+  }) {
+    final fingerprinter = _SourceFingerprinter();
+    final compiled = Map<Library, _Kept>.identity();
+    _withTextless(component, textless, () {
+      for (final library in libraries) {
+        final _Kept? kept = before[library];
+        if (kept != null &&
+            kept.fits(
+              [library],
+              reused,
+              component.uriToSource,
+              fingerprinter,
+            )) {
+          compiled[library] = kept;
+        }
+      }
+    });
+    final again = <Library, (WebLibrary, Set<Uri>)>{};
+    for (final library in libraries) {
+      if (compiled.containsKey(library)) continue;
+      if (stripped.contains(library)) {
+        throw _NotInGroups(
+          'the JavaScript of ${library.importUri} is to be written again',
+        );
+      }
+      final names = <Uri, Uri>{
+        library.fileUri: library.importUri,
+        for (final LibraryPart part in library.parts)
+          library.fileUri.resolve(part.partUri): library.importUri.resolve(
+            part.partUri,
+          ),
+      };
+      final seen = <Uri>{};
+      try {
+        again[library] = (
+          compileWebLibrary(
+            component,
+            library,
+            result.coreTypes,
+            result.classHierarchy,
+            nameOf: (file) => '${names[file] ?? file}',
+            seen: seen,
+          ),
+          seen,
+        );
+      } finally {
+        library.parent = component;
+      }
+    }
+    _withTextless(component, textless, () {
+      again.forEach((library, done) {
+        compiled[library] = _Kept(
+          [library],
+          !remember
+              ? null
+              : [
+                  for (final Uri uri in done.$2)
+                    (
+                      uri: uri,
+                      source: fingerprinter.source(component.uriToSource[uri]),
+                      coverage: fingerprinter.coverage(
+                        component.uriToSource[uri],
+                      ),
+                    ),
+                ],
+          web: done.$1,
+        );
+      });
+    });
+    if (remember) {
+      _timing?.fact('libraries', '${again.length}/${libraries.length}');
+    }
+    return compiled;
+  }
+
+  /// Writes a web module to [output]: the files of the [compiled] libraries, in
+  /// order of their import URI, and the index that says what is in each.
+  Future<void> _writeWeb(String output, Map<Library, _Kept> compiled) async {
+    final List<Library> libraries = compiled.keys.toList()
+      ..sort((a, b) => '${a.importUri}'.compareTo('${b.importUri}'));
+    final Map<String, Uint8List> files = webModuleFiles([
+      for (final library in libraries) compiled[library]!.web!,
+    ]);
+    await _writeFiles({
+      for (final MapEntry(key: name, value: bytes) in files.entries)
+        '$output/$name': bytes,
+    });
+    final index = <Map<String, Object>>[];
+    for (var i = 0; i < libraries.length; i += webLibrariesPerFile) {
+      final Set<Library> inFile = libraries
+          .sublist(i, min(i + webLibrariesPerFile, libraries.length))
+          .toSet();
+      index.add({
+        'path': '${i ~/ webLibrariesPerFile}.js',
+        'libraries': [for (final library in inFile) '${library.importUri}'],
+        'imports': {
+          for (final library in inFile)
+            for (final LibraryDependency dependency in library.dependencies)
+              if (!dependency.targetLibrary.importUri.isScheme('dart') &&
+                  !inFile.contains(dependency.targetLibrary))
+                '${dependency.targetLibrary.importUri}',
+        }.toList()..sort(),
+      });
+    }
+    File('$output/index.json').writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert({'files': index})}\n',
+    );
+  }
+
   /// Reduces [libraries] to their outline for good, and drops what
   /// [component]'s metadata says of the rest.
-  static void _stripBodies(List<Library> libraries, Component component) {
-    libraries.forEach(stripToOutline);
+  static void _stripBodies(
+    List<Library> libraries,
+    Component component, {
+    bool mixins = false,
+  }) {
+    for (final library in libraries) {
+      stripToOutline(library, mixins: mixins);
+    }
     final left = _AllNodes();
     for (final library in libraries) {
       library.accept(left);
@@ -5196,6 +5488,8 @@ class Compiler {
     bool keep = false,
     _ClosureRequest? closure,
     Set<Library> stripped = const {},
+    required IncrementalCompilerResult result,
+    required _ReusedAsWritten target,
   }) async {
     own.sort((a, b) => '${a.fileUri}'.compareTo('${b.fileUri}'));
     final List<Uri> ownFiles = own
@@ -5210,6 +5504,8 @@ class Compiler {
       for (final File file in outDir.listSync().whereType<File>()) {
         final String name = file.uri.pathSegments.last;
         if (name.endsWith('.dill') ||
+            name.endsWith('.js') ||
+            name.endsWith('.js.map') ||
             (name.startsWith('k') && name.endsWith('.bin'))) {
           file.deleteSync();
         }
@@ -5248,9 +5544,22 @@ class Compiler {
               !group.contains(dependency.targetLibrary))
             _key(dependency.targetLibrary.fileUri, r),
     }.toList()..sort();
-    final List<Map<String, Object>> kernels;
+    var kernels = const <Map<String, Object>>[];
     var bundled = false;
-    if (r.entry) {
+    if (r.web) {
+      final Map<Library, _Kept> compiled = _compileWeb(
+        component,
+        own,
+        result,
+        r.embedSources ? const [] : ownFiles,
+        before: keptGroups,
+        reused: reused,
+        stripped: stripped,
+        remember: written != null,
+      );
+      written?.groups.addAll(compiled);
+      await _writeWeb(output, compiled);
+    } else if (r.entry) {
       // The entry keeps its source text. A native-assets mapping follows it
       // as a component of its own, as `frontend_server` writes it for a JIT
       // program: the VM loads the concatenation as one program.
@@ -5367,9 +5676,11 @@ class Compiler {
       writeKernelTexts(path, texts);
     }
     const json = JsonEncoder.withIndent('  ');
-    File('$output/index.json').writeAsStringSync(
-      '${json.convert({'version': bundled ? 2 : 1, 'sccs': kernels})}\n',
-    );
+    if (!r.web) {
+      File('$output/index.json').writeAsStringSync(
+        '${json.convert({'version': bundled ? 2 : 1, 'sccs': kernels})}\n',
+      );
+    }
 
     final List<({Uri file, String reason, Uri source})> filesLeftOut =
         _filesLeftOut(leftOut);
@@ -5413,15 +5724,20 @@ class Compiler {
     // and line starts, so a copy of the mixin's members reports the right
     // positions; the others carry neither, so an edit that only moves code
     // leaves them byte-identical.
+    // No target of the web copies a mixin: there none is kept whole.
     final Set<Library> whole = {
-      for (final Library library in own)
-        if (library.classes.any(canBeMixedIn)) library,
+      if (!r.web)
+        for (final Library library in own)
+          if (library.classes.any(canBeMixedIn)) library,
     };
     // The libraries are stripped in place while the outline and the digests
     // are written, and put back after: a module the worker keeps compiles its
     // next request on them (see [_ModuleState]). All are stripped before any
     // is serialized, as the digests and the outline expect.
-    final List<void Function()> restore = own.map(stripToOutline).toList();
+    final List<void Function()> restore = [
+      for (final Library library in own) stripToOutline(library, mixins: r.web),
+      target.showChecks(own),
+    ];
     // A closed outline names only the modules its declarations reach, so the
     // imports it keeps would name libraries no module carries: the front end
     // binds the target of every import of a library it loads. A dependant
@@ -6517,6 +6833,7 @@ class _Kept {
     this.libraries,
     this.sources, {
     this.bytes,
+    this.web,
     this.digest,
     this.whole = false,
   }) : problems = digest != null
@@ -6535,6 +6852,9 @@ class _Kept {
   /// The entries of the source table; null when the kernel is not kept.
   final List<_SourceEntry>? sources;
   final Uint8List? bytes;
+
+  /// The JavaScript of the one library, of a web module.
+  final WebLibrary? web;
   final String? digest;
 
   /// Whether the digest is of a library that keeps offsets and sources.
@@ -6902,6 +7222,10 @@ enum _Mode { auto, shared }
 ///   ([_carryMetadata]).
 /// - `Endian.host` is set in the platform, by every compile.
 /// - Deeply immutable classes are checked, not changed.
+/// - The target of the web (`package:dev_compiler/src/kernel/target.dart`) copies
+///   no mixin and lowers nothing. It takes covariance checks from private
+///   members, which types inferred later read: shown as they were written
+///   ([_WebTarget]).
 ///
 /// What this list lacks can fail no program that is right: an error counts only
 /// when a compile of the whole module reports it too ([Compiler._compileWhole]).

@@ -1,8 +1,8 @@
 """Repositories holding the source closure the module compiler is built from.
 
 `module_compiler_sources_repo` fetches one SDK version's closure: the tag's
-source archive reduced to the `lib/` directories of the five SDK packages the
-tool imports, and the hosted packages those import, each from its pinned
+source archive reduced to the `lib/` directories of the SDK packages the tool
+imports, and the hosted packages those import, each from its pinned
 archive. Every fetch goes through `pinned_download_and_extract`, so nothing is
 downloaded without a checksum. `module_compiler_hub_repo` names each pinned
 version's closure by an alias, so one `use_repo` covers every version and a
@@ -32,6 +32,23 @@ def _keep_only(repository_ctx, directory, names):
         if entry.basename not in names:
             repository_ctx.delete(entry)
 
+def _stated_language_version(repository_ctx, pubspec):
+    """The language version a pubspec's SDK constraint states, or None.
+
+    It is the constraint's lower bound: `3.12` of `sdk: '^3.12.0-0'` and of
+    `sdk: ">=3.12.0 <4.0.0"`.
+    """
+    in_environment = False
+    for line in repository_ctx.read(pubspec).split("\n"):
+        if line and not line[0] in " #\r\t":
+            in_environment = line.startswith("environment:")
+        elif in_environment and line.strip().startswith("sdk:"):
+            bound = line.split("sdk:", 1)[1].strip().strip("'\"").lstrip("^>=").strip()
+            parts = bound.split(".")
+            if len(parts) > 2 and parts[0].isdigit() and parts[1].isdigit():
+                return parts[0] + "." + parts[1]
+    return None
+
 def _fetch_sources(repository_ctx, version, pin, url = "", strip_prefix = ""):
     """Writes the closure of one SDK version, described by `pin`, into the repository.
 
@@ -55,15 +72,21 @@ def _fetch_sources(repository_ctx, version, pin, url = "", strip_prefix = ""):
         output = "sdk",
     )
 
-    # The archive is the whole SDK tree; the tool needs five `lib/` directories.
+    # The archive is the whole SDK tree; the tool needs a few `lib/` directories.
     _keep_only(repository_ctx, "sdk", ["pkg"])
     _keep_only(repository_ctx, "sdk/pkg", MODULE_COMPILER_SDK_PACKAGES)
     packages = {}
     for name in MODULE_COMPILER_SDK_PACKAGES:
-        if name not in pin.language_versions:
-            fail("{}: the module compiler sources of Dart {} name no language version for package {}".format(repository_ctx.name, version, name))
+        # A caller's row may be older than the list of packages: it names none
+        # that the list got later, and their pubspecs are in the archive.
+        language_version = pin.language_versions.get(name) or _stated_language_version(
+            repository_ctx,
+            "sdk/pkg/%s/pubspec.yaml" % name,
+        )
+        if not language_version:
+            fail("{}: the module compiler sources of Dart {} name no language version for package {}, and its pubspec states none".format(repository_ctx.name, version, name))
         _keep_only(repository_ctx, "sdk/pkg/" + name, ["lib"])
-        packages[name] = "sdk/pkg/%s|%s" % (name, pin.language_versions[name])
+        packages[name] = "sdk/pkg/%s|%s" % (name, language_version)
     for name, package in MODULE_COMPILER_HOSTED_PACKAGES.items():
         pinned_download_and_extract(
             repository_ctx,
@@ -138,7 +161,7 @@ table, when there is one, wins over it.""",
             mandatory = True,
         ),
         "language_versions": attr.string_dict(
-            doc = "The language version each of the SDK packages `_fe_analyzer_shared`, `build_integration`, `front_end`, `kernel` and `vm` states in its pubspec.",
+            doc = "The language version each of the SDK packages `_fe_analyzer_shared`, `build_integration`, `front_end`, `kernel` and `vm` states in its pubspec. One that is missing is read from the pubspec in the archive.",
             mandatory = True,
         ),
         "url": attr.string(
