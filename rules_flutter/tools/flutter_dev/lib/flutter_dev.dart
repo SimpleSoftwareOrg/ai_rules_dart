@@ -496,7 +496,7 @@ Future<ReloadStarter?> _reloadStarter(
         groups: const <String>[],
         withDefault: true,
       );
-      final info = ReloadCompilerInfo.from(out);
+      final ReloadCompilerInfo? info = ReloadCompilerInfo.from(out);
       final ({String? reason, ReloadStarter? starter}) written =
           await ReloadStarter.write(
             info: info,
