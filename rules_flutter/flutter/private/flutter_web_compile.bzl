@@ -5,6 +5,7 @@ Both `dart compile wasm` and `dart compile js` take .dart source directly,
 not a kernel .dill.
 """
 
+load("//flutter/private:aot_memory.bzl", "stepped_resource_set")
 load("//flutter/private:app_entrypoint.bzl", "in_place_roots")
 load("//flutter/private:common.bzl", "flutter_build_mode")
 
@@ -189,6 +190,21 @@ def web_compile_resource_set(_os, inputs_size):
         "cpu": 1,
         "memory": _WEB_COMPILE_MEMORY_FLOOR_MB + int(inputs_size * _WEB_COMPILE_MEMORY_MB_PER_INPUT),
     }
+
+def wasm_opt_resource_set(source_count):
+    """The `resource_set` of a `wasm-opt` run, by the program's source count.
+
+    Its only large input is one module, so its input count says nothing. An
+    app of 2,300 sources (Flutter's included) peaks at 500 MB, 0.7 of what
+    dart2wasm takes for it, and the figure for larger apps follows that ratio.
+
+    Args:
+        source_count: How many Dart sources the module was compiled from.
+
+    Returns:
+        A function for `ctx.actions.run(resource_set = ...)`.
+    """
+    return stepped_resource_set(100 + source_count // 6)
 
 def default_dart2js_optimization_level(mode):
     """The `-O` level a dart2js compile takes in a build mode.
@@ -649,6 +665,26 @@ def _web_guarded_run(ctx, args, req, run):
         toolchain = None,
     )
 
+def _dart2wasm_output_args(args, req):
+    """Append the flags the compile and its `wasm-opt` step share: level, names and source map.
+
+    Args:
+        args: The `ctx.actions.args()` the action runs with, mutated.
+        req: The `req` struct `make_dart2wasm_request` built.
+    """
+    args.add("-O%d" % _dart2wasm_level(req))
+    args.add("--strip-wasm" if (req.mode == "release" and req.strip_wasm) else "--no-strip-wasm")
+    args.add("--minify" if resolve_web_minify(req.minify, req.mode) else "--no-minify")
+    if req.output_source_map == None:
+        args.add("--no-source-maps")
+
+def _dart2wasm_level(req):
+    """The `-O` level of a dart2wasm request in its mode, as an int."""
+    return resolve_web_optimization_level(
+        req.optimization_level,
+        default_dart2wasm_optimization_level(req.mode),
+    )
+
 def _dart2wasm_compiler_args(args, req):
     """Append the dart2wasm-only flags: platform, optimization, mode and renderer.
 
@@ -659,14 +695,7 @@ def _dart2wasm_compiler_args(args, req):
     args.add("--extra-compiler-option=--platform=" + req.dart2wasm_platform_dill.path)
     args.add("--packages=" + req.package_config.path)
     args.add_all(web_experiment_flags(req.enable_experiments))
-    args.add("-O%d" % resolve_web_optimization_level(
-        req.optimization_level,
-        default_dart2wasm_optimization_level(req.mode),
-    ))
-    args.add("--strip-wasm" if (req.mode == "release" and req.strip_wasm) else "--no-strip-wasm")
-    args.add("--minify" if resolve_web_minify(req.minify, req.mode) else "--no-minify")
-    if req.output_source_map == None:
-        args.add("--no-source-maps")
+    _dart2wasm_output_args(args, req)
 
     # SkWasm shared memory support.
     if req.renderer == "skwasm":
@@ -690,6 +719,38 @@ def _dart2wasm_compiler_args(args, req):
     for d in web_renderer_defines(req.renderer):
         args.add("-D" + d)
 
+def _wasm_opt_action(ctx, req, module, source_map):
+    """Runs dart2wasm's own `wasm-opt` step over the module it generated.
+
+    Args:
+        ctx: The rule context of the rule implementation that calls this helper.
+        req: The `req` struct `make_dart2wasm_request` built.
+        module: The generated module File. Its basename is the shipped one,
+            which the compiler writes into the module.
+        source_map: The generated source map File beside it, or None.
+    """
+    args = ctx.actions.args()
+    args.add(req.web_compile_tool)
+    args.add("compile")
+    args.add("wasm-opt")
+    _dart2wasm_output_args(args, req)
+    args.add("-o", req.output_wasm)
+    args.add(module)
+    ctx.actions.run(
+        executable = req.dart,
+        arguments = [args],
+        inputs = depset(
+            [module, req.web_compile_tool] + ([source_map] if source_map != None else []) + req.web_compile_inputs,
+            transitive = [req.flutter_sdk_files],
+        ),
+        outputs = [req.output_wasm] + ([req.output_source_map] if source_map != None else []),
+        mnemonic = "FlutterWasmOpt",
+        progress_message = "Optimizing the WASM module of %{label}",
+        env = _sandbox_env(req.dart, req.output_wasm.dirname),
+        resource_set = wasm_opt_resource_set(len(req.srcs)),
+        toolchain = None,
+    )
+
 def flutter_dart2wasm_action(ctx, req):
     """Compiles Dart source to WebAssembly using dart2wasm.
 
@@ -697,6 +758,13 @@ def flutter_dart2wasm_action(ctx, req):
     produced, `output_source_map` (at `<output_wasm>.map`) only when the rule
     asked for source maps. dart2wasm writes the map at `<output_wasm>.map`,
     so `make_dart2wasm_request` already refused a declaration anywhere else.
+
+    From `-O1` up the compile has two actions: dart2wasm up to its generated
+    module, then `wasm-opt` over that module. Most of a release compile is
+    `wasm-opt`, and an edit that leaves the generated module as it was (code
+    the app does not use, a comment that moves no line) does not run it again.
+    Without `web_compile_tool` nothing stops the compiler in between, so it is
+    one action then.
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
@@ -712,6 +780,16 @@ def flutter_dart2wasm_action(ctx, req):
     for d in req.defines:
         args.add("-D" + d)
 
+    module = req.output_wasm
+    source_map = req.output_source_map
+    if req.web_compile_tool != None and _dart2wasm_level(req) > 0:
+        unoptimized = ctx.label.name + "_wasm_unoptimized/" + req.output_wasm.basename
+        module = ctx.actions.declare_file(unoptimized)
+        if source_map != None:
+            source_map = ctx.actions.declare_file(unoptimized + ".map")
+        args.add("--unoptimized-output=" + module.path)
+        _wasm_opt_action(ctx, req, module, source_map)
+
     if req.output_recorded_uses != None:
         args.add("--recorded-uses=" + req.output_recorded_uses.path)
     args.add("-o", req.output_wasm)
@@ -720,9 +798,9 @@ def flutter_dart2wasm_action(ctx, req):
     direct_inputs = _web_compile_direct_inputs(req, req.dart2wasm_platform_dill)
     if req.web_compile_tool != None:
         direct_inputs.append(req.web_compile_tool)
-    outputs = [req.output_wasm, req.output_mjs]
-    if req.output_source_map != None:
-        outputs.append(req.output_source_map)
+    outputs = [module, req.output_mjs]
+    if source_map != None:
+        outputs.append(source_map)
     if req.output_recorded_uses != None:
         outputs.append(req.output_recorded_uses)
     _web_guarded_run(

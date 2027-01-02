@@ -305,12 +305,65 @@ void main() {
       }
     });
 
+    test('an unoptimized output stops the compile before the opt phase', () {
+      for (final args in const [
+        ['-O2', '--unoptimized-output=out/unopt/main.dart.wasm'],
+        ['--unoptimized-output=out/unopt/main.dart.wasm', '-O2'],
+      ]) {
+        final ({
+          String? packagesPath,
+          String? outputWasm,
+          String? unoptimizedWasm,
+          String? mainDart,
+          List<String> multiRoots,
+          String? declaredInputs,
+          bool noSourceMaps,
+          List<String> extraOptions,
+          List<String> forwardArgs,
+        })
+        parsed = parseDart2WasmArgs(args);
+        expect(parsed.unoptimizedWasm, 'out/unopt/main.dart.wasm');
+        expect(parsed.forwardArgs, [
+          '--optimization-level=2',
+          '--phases=cfe,tfa,codegen',
+        ]);
+      }
+    });
+
+    test('the optimizer step is the opt phase of the compiler itself', () {
+      expect(
+        wasmOptCompilerArgs([
+          '-O2',
+          '--strip-wasm',
+          '--no-source-maps',
+          '-o',
+          'out/app_wasm/main.dart.wasm',
+          'out/app_wasm_unoptimized/main.dart.wasm',
+        ], wasmOpt: 'sdk/bin/utils/wasm-opt'),
+        [
+          '--platform=not_read_by_wasm_opt.dill',
+          '--wasm-opt=sdk/bin/utils/wasm-opt',
+          '--phases=opt',
+          '--optimization-level=2',
+          '--strip-wasm',
+          '--no-source-maps',
+          'out/app_wasm_unoptimized/main.dart.wasm',
+          'out/app_wasm/main.dart.wasm',
+        ],
+      );
+      expect(
+        () => wasmOptCompilerArgs(['-O2', '-o', 'a.wasm'], wasmOpt: 'x'),
+        throwsFormatException,
+      );
+    });
+
     test(
       'parses packages, multi-root, output, source-maps, extra options, and entrypoint',
       () {
         final ({
           String? packagesPath,
           String? outputWasm,
+          String? unoptimizedWasm,
           String? mainDart,
           List<String> multiRoots,
           String? declaredInputs,
@@ -335,6 +388,7 @@ void main() {
         expect(parsed.packagesPath, 'bazel-out/pkg/package_config.json');
         expect(parsed.multiRoots, ['bazel-out/k8-opt/bin', '.']);
         expect(parsed.outputWasm, 'bazel-out/pkg/main.dart.wasm');
+        expect(parsed.unoptimizedWasm, isNull);
         expect(parsed.noSourceMaps, isTrue);
         expect(parsed.extraOptions, ['--minify', '--strip-wasm']);
         expect(parsed.mainDart, 'pkg/lib/main.dart');

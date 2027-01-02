@@ -13,6 +13,7 @@ load(
     "resolve_web_js_fallback",
     "resolve_web_minify",
     "resolve_web_optimization_level",
+    "wasm_opt_resource_set",
     "web_canvaskit_url_defines",
     "web_compile_resource_set",
     "web_mode_defines",
@@ -566,6 +567,76 @@ _profile_flag_web_defines_test = analysistest.make(
         "//command_line_option:compilation_mode": "opt",
         str(Label("//flutter:profile")): True,
     },
+)
+
+def _assert_wasm_opt_step(env, shared_flags):
+    """Asserts that `wasm-opt` is an action of its own over the module dart2wasm generated.
+
+    Args:
+        env: The analysistest env.
+        shared_flags: Flags both actions must state.
+    """
+    compile = _action(env, "FlutterDart2Wasm")
+    opt = _action(env, "FlutterWasmOpt")
+    if compile == None or opt == None:
+        return
+    _assert_argv(env, compile, present = shared_flags)
+    _assert_argv(env, opt, present = ["compile", "wasm-opt"] + shared_flags)
+    compiled = [f for f in compile.outputs.to_list() if f.path.find("_wasm_unoptimized/") >= 0]
+    for f in compiled:
+        asserts.true(env, f in opt.inputs.to_list(), "FlutterWasmOpt does not read %s" % f.path)
+    asserts.equals(
+        env,
+        [f.basename for f in compiled],
+        [f.basename for f in opt.outputs.to_list()],
+        "what is optimized is what was generated, under the same names",
+    )
+    asserts.equals(
+        env,
+        ["--unoptimized-output=" + compiled[0].path],
+        [a for a in compile.argv if a.startswith("--unoptimized-output=")],
+    )
+
+    # An edit of a source must reach `wasm-opt` through the module alone, or it runs after every edit.
+    asserts.equals(env, [], [f.path for f in opt.inputs.to_list() if f.extension == "dart" or f.path.endswith("package_config.json")])
+
+def _wasm_opt_action_test_impl(ctx):
+    """A release build optimizes the generated module in a second action."""
+    env = analysistest.begin(ctx)
+    _assert_wasm_opt_step(env, ["-O2", "--strip-wasm", "--minify", "--no-source-maps"])
+    return analysistest.end(env)
+
+_wasm_opt_action_test = analysistest.make(
+    _wasm_opt_action_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "opt", str(Label("//flutter:profile")): False},
+)
+
+def _wasm_opt_source_map_test_impl(ctx):
+    """With source maps, the optimizer reads the generated map and writes the shipped one."""
+    env = analysistest.begin(ctx)
+    _assert_wasm_opt_step(env, ["-O2"])
+    opt = _action(env, "FlutterWasmOpt")
+    _assert_argv(env, opt, absent_substrings = ["--no-source-maps"])
+    asserts.equals(env, ["main.dart.wasm", "main.dart.wasm.map"], sorted([f.basename for f in opt.outputs.to_list()]))
+    return analysistest.end(env)
+
+_wasm_opt_source_map_test = analysistest.make(
+    _wasm_opt_source_map_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "opt", str(Label("//flutter:profile")): False},
+)
+
+def _no_wasm_opt_at_level_0_test_impl(ctx):
+    """At `-O0` dart2wasm has no optimizer step, so it writes the shipped module itself."""
+    env = analysistest.begin(ctx)
+    asserts.equals(env, [], [a.mnemonic for a in analysistest.target_actions(env) if a.mnemonic == "FlutterWasmOpt"])
+    compile = _action(env, "FlutterDart2Wasm")
+    _assert_argv(env, compile, absent_substrings = ["--unoptimized-output"])
+    asserts.true(env, any([f.path.endswith("_wasm/main.dart.wasm") for f in compile.outputs.to_list()]))
+    return analysistest.end(env)
+
+_no_wasm_opt_at_level_0_test = analysistest.make(
+    _no_wasm_opt_at_level_0_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False},
 )
 
 def _wasm_source_map_test_impl(ctx):
@@ -1433,6 +1504,12 @@ def _web_optimization_level_defaults_test_impl(ctx):
         web_compile_resource_set("osx", 30000)["memory"] > web_compile_resource_set("osx", 15000)["memory"],
         "a larger program must book more memory",
     )
+    asserts.equals(env, {"cpu": 1, "memory": 550}, wasm_opt_resource_set(2300)("osx", 1))
+    asserts.true(
+        env,
+        wasm_opt_resource_set(30000)("osx", 1)["memory"] > wasm_opt_resource_set(15000)("osx", 1)["memory"],
+        "the optimizer of a larger program must book more memory",
+    )
 
     asserts.equals(env, False, resolve_web_minify("auto", "debug"))
     asserts.equals(env, False, resolve_web_minify("auto", "profile"))
@@ -1852,6 +1929,18 @@ def web_test_suite(name):
         expected_basename = "libraries.windows-x64.json",
     )
 
+    _wasm_opt_action_test(
+        name = name + "_wasm_opt_action",
+        target_under_test = ":_web_fixture",
+    )
+    _wasm_opt_source_map_test(
+        name = name + "_wasm_opt_source_map",
+        target_under_test = ":_web_map_fixture",
+    )
+    _no_wasm_opt_at_level_0_test(
+        name = name + "_no_wasm_opt_at_level_0",
+        target_under_test = ":_web_fixture",
+    )
     _wasm_source_map_test(
         name = name + "_wasm_source_map",
         target_under_test = ":_web_map_fixture",

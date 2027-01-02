@@ -1,4 +1,5 @@
-/// Runs the web compilers for the web rules: `compile wasm` (`dart2wasm`) and
+/// Runs the web compilers for the web rules: `compile wasm` (`dart2wasm`),
+/// `compile wasm-opt` (the optimizer step of `dart2wasm` alone) and
 /// `compile js` (`dart2js`), each through `dartaotruntime` with its outputs
 /// confined to the sandbox. The page around the compiled program (index.html,
 /// `flutter_bootstrap.js`, the service worker) is written by the Flutter
@@ -13,7 +14,7 @@ Future<void> main(List<String> args) async {
     if (args.isNotEmpty && args.first == 'compile') {
       _runWebCompile(expandDefineFiles(args.sublist(1)));
     } else {
-      stderr.writeln('Usage: web_template compile wasm|js <args>');
+      stderr.writeln('Usage: web_template compile wasm|wasm-opt|js <args>');
       exitCode = 64;
     }
   } on _CompileExit catch (e) {
@@ -69,6 +70,8 @@ void _runWebCompile(List<String> args) {
   final String subcommand = args.isNotEmpty ? args.first : '';
   if (subcommand == 'wasm') {
     _runDart2Wasm(args.sublist(1));
+  } else if (subcommand == 'wasm-opt') {
+    _runWasmOpt(args.sublist(1));
   } else if (subcommand == 'js') {
     _runDart2Js(args.sublist(1));
   } else {
@@ -289,6 +292,7 @@ void _runDart2Wasm(List<String> args) {
     bool noSourceMaps,
     String? outputWasm,
     String? packagesPath,
+    String? unoptimizedWasm,
   })
   parsed = parseDart2WasmArgs(args);
   final String? packagesPath = parsed.packagesPath;
@@ -307,6 +311,7 @@ void _runDart2Wasm(List<String> args) {
       sdkBin: sdkBin,
       packagesPath: packagesPath,
       outputWasm: outputWasm,
+      unoptimizedWasm: parsed.unoptimizedWasm,
       mainDart: mainDart,
       multiRoots: parsed.multiRoots,
       declaredInputs: parsed.declaredInputs,
@@ -317,10 +322,17 @@ void _runDart2Wasm(List<String> args) {
   );
 }
 
+/// The flag naming where the module goes that `wasm-opt` has not run on.
+///
+/// With it the compile stops after code generation, and `compile wasm-opt`
+/// makes the module to ship from that file.
+const _unoptimizedOutputFlag = '--unoptimized-output=';
+
 /// The `compile wasm` flags in [args].
 ({
   String? packagesPath,
   String? outputWasm,
+  String? unoptimizedWasm,
   String? mainDart,
   List<String> multiRoots,
   String? declaredInputs,
@@ -333,6 +345,8 @@ parseDart2WasmArgs(List<String> args) {
   String? outputWasm;
   String? mainDart;
   String? declaredInputs;
+  String? unoptimizedWasm;
+  final bool optimizes = !args.any((a) => a.startsWith(_unoptimizedOutputFlag));
   final multiRoots = <String>[];
   var noSourceMaps = false;
   final extraOptions = <String>[];
@@ -348,6 +362,8 @@ parseDart2WasmArgs(List<String> args) {
       declaredInputs = arg.substring(_declaredInputsFlag.length);
     } else if (arg.startsWith('--extra-compiler-option=')) {
       extraOptions.add(arg.substring('--extra-compiler-option='.length));
+    } else if (arg.startsWith(_unoptimizedOutputFlag)) {
+      unoptimizedWasm = arg.substring(_unoptimizedOutputFlag.length);
     } else if (arg == '-o') {
       outputWasm = args[++i];
     } else if (arg.startsWith('-o=')) {
@@ -359,11 +375,12 @@ parseDart2WasmArgs(List<String> args) {
       // As `dart compile wasm` hands the level to the compiler: spelled out,
       // and from -O1 up with the `opt` phase, which runs wasm-opt. Without
       // the phase the compiler stops after code generation and a release
-      // module ships unoptimized (3.6 times the size).
+      // module ships unoptimized (3.6 times the size), which is what
+      // `compile wasm-opt` starts from.
       final int level = int.parse(arg.substring(2));
       forwardArgs.add('--optimization-level=$level');
       if (level >= 1) {
-        forwardArgs.add('--phases=cfe,tfa,codegen,opt');
+        forwardArgs.add('--phases=cfe,tfa,codegen${optimizes ? ',opt' : ''}');
       }
     } else if (arg.startsWith('-')) {
       forwardArgs.add(arg);
@@ -374,6 +391,7 @@ parseDart2WasmArgs(List<String> args) {
   return (
     packagesPath: packagesPath,
     outputWasm: outputWasm,
+    unoptimizedWasm: unoptimizedWasm,
     mainDart: mainDart,
     multiRoots: multiRoots,
     declaredInputs: declaredInputs,
@@ -417,6 +435,10 @@ class _WebCompileRequest {
   final bool noSourceMaps;
   final List<String> extraOptions;
 
+  /// Where the module goes instead of [outputWasm], with its source map, when
+  /// the compile stops before `wasm-opt`; the `.mjs` stays at [outputWasm]'s.
+  final String? unoptimizedWasm;
+
   const _WebCompileRequest({
     required this.dartaotruntime,
     required this.sdkBin,
@@ -431,6 +453,7 @@ class _WebCompileRequest {
     this.outputWasm,
     this.noSourceMaps = false,
     this.extraOptions = const [],
+    this.unoptimizedWasm,
   });
 }
 
@@ -504,7 +527,7 @@ void _compileWasm(_WebCompileRequest req) {
       );
     }
 
-    _copyWasmOutputs(req.outputWasm!, tmpDir, req.noSourceMaps, tmpWasm);
+    _copyWasmOutputs(req, tmpDir, tmpWasm);
   } finally {
     if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
   }
@@ -513,21 +536,79 @@ void _compileWasm(_WebCompileRequest req) {
 /// Copies the compiled wasm, its `.mjs` loader and optional source map out of
 /// the scratch directory.
 void _copyWasmOutputs(
-  String outputWasm,
+  _WebCompileRequest req,
   Directory tmpDir,
-  bool noSourceMaps,
   String tmpWasm,
 ) {
-  File(tmpWasm).copySync(outputWasm);
+  final String outputWasm = req.outputWasm!;
+  final String module = req.unoptimizedWasm ?? outputWasm;
+  File(tmpWasm)
+      .copySync((File(module)..parent.createSync(recursive: true)).path);
 
   final outputMjs = outputWasm.endsWith('.wasm')
       ? '${outputWasm.substring(0, outputWasm.length - 5)}.mjs'
       : '$outputWasm.mjs';
   File('${tmpDir.path}/main.dart.mjs').copySync(outputMjs);
 
-  if (!noSourceMaps) {
+  if (!req.noSourceMaps) {
     final tmpMap = File('$tmpWasm.map');
-    if (tmpMap.existsSync()) tmpMap.copySync('$outputWasm.map');
+    if (tmpMap.existsSync()) tmpMap.copySync('$module.map');
+  }
+}
+
+/// The `dart2wasm` arguments of a compile that runs only its optimizer step.
+///
+/// The step stays the compiler's own, not a call of `wasm-opt`: each SDK
+/// brings its own list of passes, and with source maps the compiler also takes
+/// the class names out of the map before and puts them back after.
+List<String> wasmOptCompilerArgs(List<String> args, {required String wasmOpt}) {
+  String? output;
+  String? module;
+  final forwardArgs = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    final String arg = args[i];
+    if (arg == '-o' && i + 1 < args.length) {
+      output = args[++i];
+    } else if (RegExp(r'^-O[0-9]$').hasMatch(arg)) {
+      forwardArgs.add('--optimization-level=${arg.substring(2)}');
+    } else if (arg.startsWith('-')) {
+      forwardArgs.add(arg);
+    } else {
+      module = arg;
+    }
+  }
+  if (output == null || module == null) {
+    throw const FormatException('wasm-opt needs -o and the module to optimize');
+  }
+  return [
+    // The compiler asks for a platform in every run, and this step reads none.
+    '--platform=not_read_by_wasm_opt.dill',
+    '--wasm-opt=$wasmOpt',
+    '--phases=opt',
+    ...forwardArgs,
+    module,
+    output,
+  ];
+}
+
+/// Optimizes the module a `compile wasm --unoptimized-output` left.
+void _runWasmOpt(List<String> args) {
+  final exeSuffix = Platform.isWindows ? '.exe' : '';
+  final String sdkBin = File(Platform.resolvedExecutable).parent.path;
+  // The action's own environment, which Windows needs part of to start a program.
+  final ProcessResult res = Process.runSync(
+    '$sdkBin/dartaotruntime$exeSuffix',
+    [
+      '$sdkBin/snapshots/dart2wasm_product.snapshot',
+      ...wasmOptCompilerArgs(args, wasmOpt: '$sdkBin/utils/wasm-opt$exeSuffix'),
+    ],
+    environment: Platform.environment,
+    includeParentEnvironment: false,
+  );
+  if (res.exitCode != 0) {
+    stdout.write(res.stdout as String);
+    stderr.write(res.stderr as String);
+    _exit(res.exitCode);
   }
 }
 

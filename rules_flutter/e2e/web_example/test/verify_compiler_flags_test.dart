@@ -20,6 +20,7 @@ library;
 // channel rather than a stray debugging statement.
 // ignore_for_file: avoid_print
 
+import 'dart:convert';
 import 'dart:io';
 
 void main() {
@@ -83,6 +84,15 @@ void main() {
     'strip_wasm=False/minify_wasm=false keep WASM symbols',
     ok: tunedWasmLen > defaultWasmLen,
     detail: 'tuned $tunedWasmLen bytes > default $defaultWasmLen bytes',
+  );
+
+  // The optimizer step ran on the shipped module. The generated one names each
+  // closure by its place in the source, stripped or not, until wasm-opt
+  // drops those names; it is also about four times as large.
+  check(
+    'the release WASM went through wasm-opt',
+    ok: !latin1.decode(defaultWasm.readAsBytesSync()).contains('closure at '),
+    detail: 'no closure names of the generated module',
   );
 
   // dump_info = True — the report is a named build output, NOT something
