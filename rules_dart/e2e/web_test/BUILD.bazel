@@ -61,6 +61,7 @@ TEST_DEPS = [
         "defines_test",
         "failing_test",
         "passing_test",
+        "report_test",
         "trace_test",
     ]
     for suffix, compiler in [
@@ -68,6 +69,15 @@ TEST_DEPS = [
         ("_on_modules", "dartdevc"),
     ]
 ]
+
+dart_web_test(
+    name = "maps_test",
+    size = "small",
+    compiler = "dartdevc",
+    main = "test/maps_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = TEST_DEPS,
+)
 
 # What a second web compiler must not change: each test prints what it sees, and
 # `bazel run //perf:compare_tests` (rules_dart/tools) compares two settings.
