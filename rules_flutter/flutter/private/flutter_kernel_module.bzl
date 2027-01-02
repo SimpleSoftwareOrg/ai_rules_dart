@@ -170,6 +170,11 @@ _WEB_MODULES_ATTR = {
         allow_single_file = True,
         cfg = "exec",
     ),
+    "_web_module_pack": attr.label(
+        doc = "The pack of `package:flutter` compiled in advance for the web: no file where no web application compiles modules.",
+        default = Label("//flutter/private:web_module_pack"),
+        allow_files = True,
+    ),
 }
 _EMBED_SOURCES_ATTR = {
     "_embed_sources": attr.label(
@@ -1245,8 +1250,8 @@ def module_pack_use(target_name, package_name, workspace_name, tracked, record_e
 
     A pack holds the target `flutter` of `package:flutter`, as a lock of an external repository gives it: as tests and
     debug applications share it, with widget creation tracking and the record of its environment, or, with
-    `//flutter:test_track_widget_creation` off, as tests without tracking compile it. Only a compile of the pack's kind
-    asks. A pack does not hold `flutter_app_env`, the few libraries that read an app's flavor or version, so that one
+    `//flutter:test_track_widget_creation` off, as tests without tracking compile it. The web's pack holds it as debug web
+    applications share it, with both. Only a compile of the pack's kind asks. A pack does not hold `flutter_app_env`, the few libraries that read an app's flavor or version, so that one
     does not ask. The module compiler finds no match without a worker.
 
     Args:
@@ -1320,6 +1325,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     env_record = ctx.actions.declare_file(stem + ".env", sibling = kmod) if spec.record_env else None
     unused = ctx.actions.declare_file(kmod.basename + ".unused_inputs", sibling = kmod) if spec.record_env else None
     toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
+    web_pack = (ctx.files._web_module_pack or [None])[0] if world.web else None
     pack_use = module_pack_use(
         ctx.label.name,
         spec.package_name,
@@ -1328,15 +1334,17 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         spec.record_env,
         not _is_manual(ctx),
         tools,
-        getattr(toolchain, "module_pack", None) if not world.web else None,
-        getattr(toolchain, "module_pack_output", False) and not world.web,
-        getattr(toolchain, "module_pack_tracks", False),
+        web_pack if world.web else getattr(toolchain, "module_pack", None),
+        getattr(toolchain, "module_pack_output", False),
+        # A web application tracks widget creation, unless it says otherwise itself.
+        world.web or getattr(toolchain, "module_pack_tracks", False),
     )
     text_use = module_text_use(spec.embed_sources, tools)
 
     # The pack of an application's module holds the text file too, and only a compile with the same outputs takes it:
-    # with `embed_sources` off the file is written, and no program links it.
-    apart = text_use.apart or (pack_use.pack != None and spec.record_env and getattr(tools, "texts", False))
+    # with `embed_sources` off the file is written, and no program links it. A web module has no such file: its maps
+    # hold the text, and a pack that is asked with one more output has no module for it.
+    apart = text_use.apart or (pack_use.pack != None and not world.web and spec.record_env and getattr(tools, "texts", False))
     texts = ctx.actions.declare_file(stem + ".texts", sibling = kmod) if apart else None
     excluded = flutter_kernel_module_action(
         ctx = ctx,

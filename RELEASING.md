@@ -488,19 +488,23 @@ for Flutter's):
 | Module | Set (`prebuilt_set`) | Keyed by |
 |---|---|---|
 | `rules_dart` | the module compiler of the default Dart SDK, `analyzer_summary`, `compile_wrapper`, `import_check`, `kernel_link` (AOT snapshots), `test_runner`, `kernel_launcher` (`exe`); the pub archive scanner (its snapshot and that SDK's `dartaotruntime`, an archive of its own) | Dart version (the scanner: platform) |
-| `rules_flutter` | the module compiler of the bundled Dart SDK, `analyzer_summary`, `compile_wrapper`, `import_check`, `kernel_link` built by it, the asset tool (AOT snapshots), `android_bundle`, `defines_files`, `extract_library_tags`, `flutter_test_runner`, `kernel_filter`, `web_guard` (`exe`); `package:flutter` compiled in advance, and once more without widget creation tracking (an archive of its own, `untracked_pack`) | Flutter version |
+| `rules_flutter` | the module compiler of the bundled Dart SDK, `analyzer_summary`, `compile_wrapper`, `import_check`, `kernel_link` built by it, the asset tool (AOT snapshots), `android_bundle`, `defines_files`, `extract_library_tags`, `flutter_test_runner`, `kernel_filter`, `web_guard` (`exe`); `package:flutter` compiled in advance, and once more without widget creation tracking and for debug web applications on modules (an archive of its own each, `untracked_pack` and `web_pack`) | Flutter version |
 
 - The `tools` job of `dart-release.yaml` (and `flutter-release.yaml`) runs on each host platform the SDK tables list
   (`linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, `windows-x64`), on that platform's runner:
   `bazel run //release:release -- tools build --module=<module> --platform=<p> --out=<dir>` builds the set twice
   from the tagged commit, in two consumer workspaces of the checkout with separate output bases and no cache, and writes
-  `tools-<p>.tar.gz` (and, for rules_dart, `pub_scanner-<p>.tar.gz`, for rules_flutter `untracked_pack-<p>.tar.gz`)
+  `tools-<p>.tar.gz` (and, for rules_dart, `pub_scanner-<p>.tar.gz`, for rules_flutter `untracked_pack-<p>.tar.gz` and
+  `web_pack-<p>.tar.gz`)
   only when the two builds agree byte for byte,
   with a sidecar `tools-<p>.json`. When they
   differ it writes only the sidecar, listing the files that differed, and that platform ships nothing: it builds
-  its tools from source. When only the untracked pack differs, the platform ships without that archive, and the job's log
-  and summary, a warning of the release and its notes say so: with `test_track_widget_creation` off a project there
-  compiles `package:flutter` itself. A build that fails fails the job, and `release` needs every `tools` job.
+  its tools from source. When only one of these two packs differs, the platform ships without that archive, and the job's log
+  and summary, a warning of the release and its notes say so: with `test_track_widget_creation` off, or with
+  `web_debug_compiler=dartdevc`, a project there compiles `package:flutter` itself. The web pack is for an experimental
+  setting, so it never holds up a release: also when it cannot be built, fails its check or is not uploaded, the
+  platform ships without it alone, with a warning of the job and a sentence in the notes. Any other
+  build that fails fails the job, and `release` needs every `tools` job.
   Two checks also fail the job, because each ran on no machine before the archive shipped (#909: 0.44.0 shipped an
   ELF pub scanner for macOS, and its `dartaotruntime` was killed, exit 137, at every pub fetch): a macOS set that
   holds an ELF image, and a scanner archive that, unpacked and run on the job's own host as a pub fetch runs it
@@ -515,9 +519,9 @@ for Flutter's):
   still needs both.
 - `release_prep.sh` runs `release tools table`: it checks each archive against its sidecar, copies it to the release
   files as `<tag>-tools-<version>-<p>.tar.gz`, `<tag>-pub_scanner-<p>.tar.gz` and
-  `<tag>-untracked_pack-<version>-<p>.tar.gz` (attested like the archive), writes
+  `<tag>-untracked_pack-<version>-<p>.tar.gz` and `<tag>-web_pack-<version>-<p>.tar.gz` (attested like the archive), writes
   the table (`dart/private/prebuilt_tools.json`, `flutter/private/prebuilt_tools.json`: version → platform → url,
-  sha256, and rules_flutter's `untracked_pack` → url, sha256; rules_dart's also `pub_scanner` → platform → url, sha256) into
+  sha256, and rules_flutter's `untracked_pack` and `web_pack` → url, sha256; rules_dart's also `pub_scanner` → platform → url, sha256) into
   the module's archive in place of the checkout's empty one, and adds a line to the notes saying which platforms
   ship tools and which build from source.
 - The table in the repository is empty: the repository, and a consumer on a path override, builds every tool from

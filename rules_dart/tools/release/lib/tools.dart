@@ -147,31 +147,79 @@ typedef SetFiles = Map<String, List<int>>;
 /// rules_dart's set.
 const String pubScannerDir = 'pub_scanner/';
 
-/// The directory of a set that holds the pack of `package:flutter` without
-/// widget creation tracking, an archive of its own: only a project that turns
-/// `//flutter:test_track_widget_creation` off fetches it.
-const String untrackedPackDir = 'untracked_pack/';
+/// A pack of `package:flutter` that is an archive of its own, because only the
+/// projects with its setting fetch it. A platform can ship without one: a
+/// project there compiles the module.
+enum OwnPack {
+  /// Without widget creation tracking, for a project that turns
+  /// `//flutter:test_track_widget_creation` off.
+  untracked(
+    'untracked_pack',
+    'With `test_track_widget_creation` off',
+    'two builds of it differed there',
+  ),
+
+  /// For a debug web application that compiles modules
+  /// (`//flutter:web_debug_compiler`). Such an application is experimental, so
+  /// its pack never holds up a release: whatever goes wrong with it, the
+  /// platform ships without it.
+  web(
+    'web_pack',
+    'With `web_debug_compiler=dartdevc`',
+    'no archive of it was built, checked and uploaded there',
+    strict: false,
+  );
+
+  const OwnPack(this.id, this.when, this.why, {this.strict = true});
+
+  /// Its name in the table, in a sidecar and in the archives' names.
+  final String id;
+
+  /// How the notes start what they say of a platform without it.
+  final String when;
+
+  /// Why a platform is without it, as the notes say it.
+  final String why;
+
+  /// Whether a pack that cannot be built, checked or uploaded fails the job.
+  final bool strict;
+
+  /// Its directory in a set.
+  String get dir => '$id/';
+
+  /// The file name of a job's archive.
+  String fileName(String platform) => '$id-$platform.tar.gz';
+
+  /// The release asset name of a platform's archive.
+  String assetName(String tag, String version, String platform) =>
+      '$tag-$id-$version-$platform.tar.gz';
+}
 
 /// [files] split into the tools archive, the scanner's (`pub_scanner/`) and
-/// the untracked pack's (`untracked_pack/`), each with its directory taken off
-/// the paths, and empty for a set without it.
-({SetFiles tools, SetFiles scanner, SetFiles untrackedPack}) splitSet(
+/// the packs' own, each with its directory taken off the paths. A set without
+/// a scanner has an empty one, a set without a pack no entry for it.
+({SetFiles tools, SetFiles scanner, Map<OwnPack, SetFiles> packs}) splitSet(
   SetFiles files,
 ) {
   final SetFiles tools = {};
   final SetFiles scanner = {};
-  final SetFiles untrackedPack = {};
+  final packs = <OwnPack, SetFiles>{};
   for (final MapEntry(:key, :value) in files.entries) {
+    final OwnPack? pack = ownPackOf(key);
     if (key.startsWith(pubScannerDir)) {
       scanner[key.substring(pubScannerDir.length)] = value;
-    } else if (key.startsWith(untrackedPackDir)) {
-      untrackedPack[key.substring(untrackedPackDir.length)] = value;
+    } else if (pack != null) {
+      packs.putIfAbsent(pack, () => {})[key.substring(pack.dir.length)] = value;
     } else {
       tools[key] = value;
     }
   }
-  return (tools: tools, scanner: scanner, untrackedPack: untrackedPack);
+  return (tools: tools, scanner: scanner, packs: packs);
 }
+
+/// The pack whose archive holds [path] of a set; null for any other file.
+OwnPack? ownPackOf(String path) =>
+    OwnPack.values.where((pack) => path.startsWith(pack.dir)).firstOrNull;
 
 /// The files of [set] that a macOS host cannot run: ELF images, which the
 /// macOS `dartaotruntime` of Dart 3.14 is killed for (SIGKILL, exit 137) when
@@ -291,6 +339,27 @@ List<String> differences(SetFiles a, SetFiles b) {
   return out;
 }
 
+/// The [differences] of two builds, a pack's apart from those of the tools.
+///
+/// [failures] says for a pack that is not strict why a build made none.
+({List<String> problems, Map<OwnPack, List<String>> packProblems})
+sortDifferences(
+  List<String> differences, [
+  Map<OwnPack, List<String>> failures = const {},
+]) {
+  final problems = <String>[];
+  final packProblems = {
+    for (final MapEntry(:key, :value) in failures.entries) key: [...value],
+  };
+  for (final line in differences) {
+    final OwnPack? pack = ownPackOf(line);
+    (pack == null ? problems : packProblems.putIfAbsent(pack, () => [])).add(
+      line,
+    );
+  }
+  return (problems: problems, packProblems: packProblems);
+}
+
 /// A tar archive of [files], gzip-compressed: entries sorted by path, every
 /// one a regular file owned by 0:0 at time 0, executable unless it is JSON.
 /// The same files give the same bytes.
@@ -337,8 +406,8 @@ List<int> _ustarHeader(String name, int size, int mode) {
 
 /// What a platform's job leaves for the release script: `tools-<platform>.json`
 /// beside `tools-<platform>.tar.gz`, for rules_dart
-/// `pub_scanner-<platform>.tar.gz` and for rules_flutter
-/// `untracked_pack-<platform>.tar.gz` (each absent when not reproducible).
+/// `pub_scanner-<platform>.tar.gz` and for rules_flutter the archive of each
+/// [OwnPack] (each absent when not reproducible).
 final class Sidecar {
   /// Creates a sidecar record.
   const Sidecar({
@@ -348,8 +417,8 @@ final class Sidecar {
     required this.sha256,
     required this.problems,
     this.pubScannerSha256,
-    this.untrackedPackSha256,
-    this.untrackedPackProblems = const [],
+    this.packSha256 = const {},
+    this.packProblems = const {},
   });
 
   /// Reads a sidecar file's text.
@@ -364,16 +433,23 @@ final class Sidecar {
     final Object? digest = doc['sha256'];
     final Object? problems = doc['problems'];
     final Object? scanner = doc['pub_scanner_sha256'];
-    final Object? pack = doc['untracked_pack_sha256'];
-    final Object packProblems =
-        doc['untracked_pack_problems'] ?? const <Object?>[];
+    final packs = <OwnPack, String>{};
+    final packProblems = <OwnPack, List<String>>{};
+    for (final pack in OwnPack.values) {
+      final Object? digest = doc['${pack.id}_sha256'];
+      final Object? problems = doc['${pack.id}_problems'];
+      if ((digest != null && digest is! String) ||
+          (problems != null && problems is! List<Object?>)) {
+        throw FormatException('a tools sidecar with a wrong ${pack.id}');
+      }
+      if (digest is String) packs[pack] = digest;
+      if (problems is List<Object?>) packProblems[pack] = problems.cast();
+    }
     if (module is! String ||
         platform is! String ||
         version is! String ||
         (digest != null && digest is! String) ||
         (scanner != null && scanner is! String) ||
-        (pack != null && pack is! String) ||
-        packProblems is! List<Object?> ||
         problems is! List<Object?>) {
       throw const FormatException(
         'a tools sidecar needs module, platform, version, sha256 and problems',
@@ -386,10 +462,25 @@ final class Sidecar {
       sha256: digest as String?,
       problems: problems.cast<String>(),
       pubScannerSha256: scanner as String?,
-      untrackedPackSha256: pack as String?,
-      untrackedPackProblems: packProblems.cast<String>(),
+      packSha256: packs,
+      packProblems: packProblems,
     );
   }
+
+  /// This one without the packs in [problems], which say why.
+  Sidecar without(Map<OwnPack, List<String>> problems) => Sidecar(
+    module: module,
+    platform: platform,
+    version: version,
+    sha256: sha256,
+    problems: this.problems,
+    pubScannerSha256: pubScannerSha256,
+    packSha256: {
+      for (final MapEntry(:key, :value) in packSha256.entries)
+        if (!problems.containsKey(key)) key: value,
+    },
+    packProblems: {...packProblems, ...problems},
+  );
 
   /// The module directory.
   final String module;
@@ -410,12 +501,11 @@ final class Sidecar {
   /// nothing ships.
   final String? pubScannerSha256;
 
-  /// The untracked pack archive's checksum; null when the set has none or it
-  /// does not ship.
-  final String? untrackedPackSha256;
+  /// The checksum of each pack archive that ships.
+  final Map<OwnPack, String> packSha256;
 
-  /// Why the untracked pack does not ship although the tools do.
-  final List<String> untrackedPackProblems;
+  /// Why a pack does not ship although the tools do.
+  final Map<OwnPack, List<String>> packProblems;
 
   /// The base name of the job's files.
   static String baseName(String platform) => 'tools-$platform';
@@ -423,13 +513,9 @@ final class Sidecar {
   /// The file name of the job's scanner archive.
   static String scannerName(String platform) => 'pub_scanner-$platform.tar.gz';
 
-  /// The file name of the job's untracked pack archive.
-  static String untrackedPackName(String platform) =>
-      'untracked_pack-$platform.tar.gz';
-
   /// The sidecar's text.
   String encode() =>
-      '${const JsonEncoder.withIndent('  ').convert({'module': module, 'platform': platform, 'version': version, 'sha256': sha256, if (pubScannerSha256 != null) 'pub_scanner_sha256': pubScannerSha256, if (untrackedPackSha256 != null) 'untracked_pack_sha256': untrackedPackSha256, if (untrackedPackProblems.isNotEmpty) 'untracked_pack_problems': untrackedPackProblems, 'problems': problems})}\n';
+      '${const JsonEncoder.withIndent('  ').convert({'module': module, 'platform': platform, 'version': version, 'sha256': sha256, if (pubScannerSha256 != null) 'pub_scanner_sha256': pubScannerSha256, for (final MapEntry(:key, :value) in packSha256.entries) '${key.id}_sha256': value, for (final MapEntry(:key, :value) in packProblems.entries) '${key.id}_problems': value, 'problems': problems})}\n';
 }
 
 /// The release asset name of a platform's archive.
@@ -440,16 +526,24 @@ String assetName(String tag, String version, String platform) =>
 String scannerAssetName(String tag, String platform) =>
     '$tag-pub_scanner-$platform.tar.gz';
 
-/// The release asset name of a platform's untracked pack archive.
-String untrackedPackAssetName(String tag, String version, String platform) =>
-    '$tag-untracked_pack-$version-$platform.tar.gz';
+/// The [packs] of a platform that ship: those with the digest [sidecar] has.
+Map<OwnPack, List<int>> shippedPacks(
+  Sidecar sidecar,
+  Map<OwnPack, List<int>>? packs,
+) => {
+  for (final MapEntry(key: pack, value: digest) in sidecar.packSha256.entries)
+    if (packs?[pack] case final List<int> bytes
+        when sha256.convert(bytes).toString() == digest)
+      pack: bytes,
+};
 
 /// The table a released module reads, from the sidecars the jobs left.
 ///
 /// [archives] maps a sidecar to its archive's bytes (null when it ships
-/// none), [scanners] to its scanner archive's and [untrackedPacks] to its
-/// untracked pack archive's. Throws a
-/// [FormatException] for a sidecar of another module, an unknown platform,
+/// none), [scanners] to its scanner archive's and [packs] to those of its
+/// packs. `packless` names the platforms without a pack that should have one:
+/// for a pack that is not strict also those whose archive did not arrive.
+/// Throws a [FormatException] for a sidecar of another module, an unknown platform,
 /// a platform listed twice, or an archive whose checksum is not the
 /// sidecar's.
 ({
@@ -457,7 +551,7 @@ String untrackedPackAssetName(String tag, String version, String platform) =>
   List<String> absent,
   List<String> differed,
   List<String> missing,
-  List<String> trackedOnly,
+  Map<OwnPack, List<String>> packless,
 })
 toolsTable({
   required ToolSet set,
@@ -465,14 +559,14 @@ toolsTable({
   required String download,
   required Map<Sidecar, List<int>?> archives,
   Map<Sidecar, List<int>?> scanners = const {},
-  Map<Sidecar, List<int>?> untrackedPacks = const {},
+  Map<Sidecar, Map<OwnPack, List<int>>> packs = const {},
 }) {
   final byVersion = <String, Map<String, Object?>>{};
   final scannerTable = <String, Object?>{};
   final seen = <String>{};
   final absent = <String>[];
   final differed = <String>[];
-  final trackedOnly = <String>[];
+  final packless = <OwnPack, List<String>>{};
   // The default version's platforms by their names alone.
   String name(String platform, String version) =>
       version == set.alsoVersion ? '$platform ($version)' : platform;
@@ -502,26 +596,27 @@ toolsTable({
         'the archive of ${nameOf(s)} is missing or is not ${s.sha256}',
       );
     }
+    final Iterable<OwnPack> shipped = shippedPacks(s, packs[s]).keys;
+    for (final MapEntry(key: pack, value: digest) in s.packSha256.entries) {
+      if (shipped.contains(pack)) continue;
+      final problem =
+          'the ${pack.id} of ${nameOf(s)} is missing or is not $digest';
+      if (pack.strict) throw FormatException(problem);
+      absent.add('${nameOf(s)}, package:flutter alone: $problem');
+    }
+    for (final pack in {...s.packSha256.keys, ...s.packProblems.keys}) {
+      if (shipped.contains(pack)) continue;
+      packless.putIfAbsent(pack, () => []).add('${s.platform} (${s.version})');
+    }
     byVersion.putIfAbsent(s.version, () => {})[s.platform] = {
       'url': '$download/$tag/${assetName(tag, s.version, s.platform)}',
       'sha256': s.sha256,
-      if (s.untrackedPackSha256 case final String pack)
-        'untracked_pack': {
-          'url':
-              '$download/$tag/'
-              '${untrackedPackAssetName(tag, s.version, s.platform)}',
-          'sha256': pack,
+      for (final pack in shipped)
+        pack.id: {
+          'url': '$download/$tag/${pack.assetName(tag, s.version, s.platform)}',
+          'sha256': s.packSha256[pack],
         },
     };
-    if (s.untrackedPackProblems.isNotEmpty) trackedOnly.add(nameOf(s));
-    if (s.untrackedPackSha256 case final String pack) {
-      final List<int>? packBytes = untrackedPacks[s];
-      if (packBytes == null || sha256.convert(packBytes).toString() != pack) {
-        throw FormatException(
-          'the untracked pack of ${nameOf(s)} is missing or is not $pack',
-        );
-      }
-    }
     final String? scanner = s.pubScannerSha256;
     if (scanner == null) continue;
     final List<int>? scannerBytes = scanners[s];
@@ -544,7 +639,7 @@ toolsTable({
     },
     absent: absent,
     differed: differed,
-    trackedOnly: trackedOnly,
+    packless: packless,
     missing: [
       for (final p in platforms)
         if (!seen.contains(p)) p,
@@ -555,21 +650,19 @@ toolsTable({
   );
 }
 
-/// How the notes start what they say of a platform without an untracked pack;
-/// `release_prep.sh` warns when it is there.
-const _trackedOnly =
-    'With `test_track_widget_creation` off, `package:flutter` is compiled in the '
-    'project on';
+/// What the notes say of the platforms without a pack; `release_prep.sh` warns
+/// when it is there.
+const _packless = '`package:flutter` is compiled in the project on';
 
 /// The one line the release notes carry about the prebuilt tools: what ships
 /// and where the tools are built from source, without the hashes of the
 /// builds that differed (those stay in the sidecar and in the job's log), and
-/// the platforms in [trackedOnly], whose untracked pack does not ship.
+/// the platforms in [packless], which ship without a pack.
 String toolsNote({
   required Map<String, Object?> table,
   required List<String> differed,
   required List<String> missing,
-  List<String> trackedOnly = const [],
+  Map<OwnPack, List<String>> packless = const {},
 }) {
   final shipped = <String>[
     for (final MapEntry<String, Object?> v
@@ -585,5 +678,5 @@ String toolsNote({
   ];
   return 'Prebuilt tools: ${shipped.isEmpty ? 'none' : shipped.join(', ')}.'
       '${source.isEmpty ? '' : ' Built from source: ${source.join('; ')}.'}'
-      '${trackedOnly.isEmpty ? '' : ' $_trackedOnly: ${trackedOnly.join(', ')} (two builds of it differed there).'}';
+      '${[for (final MapEntry(:key, :value) in packless.entries) ' ${key.when}, $_packless: ${value.join(', ')} (${key.why}).'].join()}';
 }

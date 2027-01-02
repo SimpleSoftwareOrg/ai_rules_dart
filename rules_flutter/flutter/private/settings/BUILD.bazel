@@ -103,3 +103,13 @@ exports_files(
     ["BUILD.bazel"],
     visibility = ["//flutter/tests:__pkg__"],
 )
+
+# A configuration in which a web application compiles its debug build as modules.
+config_setting(
+    name = "web_debug_modules",
+    flag_values = {
+        "//flutter:web_debug_compiler": "dartdevc",
+        ":debug_modules": "true",
+    },
+    visibility = ["//flutter/private:__pkg__"],
+)

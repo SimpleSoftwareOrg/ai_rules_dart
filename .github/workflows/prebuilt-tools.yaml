@@ -146,25 +146,48 @@ jobs:
             tools=-; scanner=-
             sed -n '/"problems"/,$p' "$side"
           fi
-          pack=-
-          [[ -f "$out/untracked_pack-$PLATFORM.tar.gz" ]] &&
-            pack=$(wc -c <"$out/untracked_pack-$PLATFORM.tar.gz" | tr -d ' ')
-          if grep -qs '"untracked_pack_problems"' "$side"; then
-            pack="none, two builds differ"
-            echo "::warning title=$MODULE $PLATFORM ships no untracked pack::two builds of package:flutter without widget creation tracking differ"
-          fi
-          line="prebuilt tools: $MODULE $PLATFORM: $verdict; tools archive $tools bytes; scanner archive $scanner bytes; untracked pack $pack"
+          # The size of the archive $1, or that there is none; $2 says what it is.
+          pack_size() {
+            if grep -qs "\"${1}_problems\"" "$side"; then
+              echo "::warning title=$MODULE $PLATFORM ships no $1::package:flutter compiled in advance $2 did not pass; the steps above say why" >&2
+              echo "none, it did not pass"
+            elif [[ -f "$out/$1-$PLATFORM.tar.gz" ]]; then
+              wc -c <"$out/$1-$PLATFORM.tar.gz" | tr -d ' '
+            else
+              echo -
+            fi
+          }
+          untracked=$(pack_size untracked_pack "without widget creation tracking")
+          web=$(pack_size web_pack "for debug web applications")
+          line="prebuilt tools: $MODULE $PLATFORM: $verdict; tools archive $tools bytes; scanner archive $scanner bytes; untracked pack $untracked; web pack $web"
           echo "$line"
           {
-            echo '| module | platform | builds | tools archive bytes | scanner archive bytes | untracked pack bytes |'
-            echo '|---|---|---|---|---|---|'
-            echo "| $MODULE | $PLATFORM | $verdict | $tools | $scanner | $pack |"
+            echo '| module | platform | builds | tools archive bytes | scanner archive bytes | untracked pack bytes | web pack bytes |'
+            echo '|---|---|---|---|---|---|---|'
+            echo "| $MODULE | $PLATFORM | $verdict | $tools | $scanner | $untracked | $web |"
           } >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: prebuilt-tools-${{ inputs.module }}-${{ matrix.version && format('{0}-', matrix.version) }}${{ matrix.platform }}
-          path: ${{ runner.temp }}/prebuilt-tools/
+          path: |
+            ${{ runner.temp }}/prebuilt-tools/
+            !${{ runner.temp }}/prebuilt-tools/web_pack-*.tar.gz
           if-no-files-found: error
+      # The one archive that no release waits for (`OwnPack.web` in
+      # rules_dart/tools/release): built, checked and uploaded, or not there.
+      # The sidecar above names it, and the table leaves out what did not arrive.
+      - name: Upload the web pack
+        id: web_pack
+        if: ${{ inputs.module == 'rules_flutter' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: prebuilt-tools-${{ inputs.module }}-${{ matrix.version && format('{0}-', matrix.version) }}${{ matrix.platform }}-web_pack
+          path: ${{ runner.temp }}/prebuilt-tools/web_pack-*.tar.gz
+          if-no-files-found: ignore
+      - name: Say that the web pack was not uploaded
+        if: ${{ !cancelled() && steps.web_pack.outcome == 'failure' }}
+        run: echo "::warning title=$MODULE${VERSION:+ $VERSION} $PLATFORM ships no web_pack::its upload failed"
   # A rehearsal of what the release's `build` job does with the uploads. The
   # steps repeat those of bazel-contrib's release_ruleset.yaml (the pinned
   # checkout, setup-bazel and download-artifact calls, then release_prep.sh at

@@ -985,7 +985,7 @@ archive_override(
         List<String> absent,
         List<String> differed,
         List<String> missing,
-        List<String> trackedOnly,
+        Map<OwnPack, List<String>> packless,
       })
       table(List<Sidecar> sidecars) => toolsTable(
         set: flutter,
@@ -1125,91 +1125,341 @@ archive_override(
       );
     });
 
-    test('the untracked pack ships as its own archive, or not at all', () {
-      final split = splitSet({
-        ...files,
-        'untracked_pack/flutter.pack': [7],
-        'untracked_pack/pack.json': [8],
-      });
-      expect(split.tools.keys, unorderedEquals(files.keys));
-      expect(split.untrackedPack, {
-        'flutter.pack': [7],
-        'pack.json': [8],
-      });
-      expect(splitSet(files).untrackedPack, isEmpty);
-      final List<int> archive = tarGz(split.tools);
-      final List<int> pack = tarGz(split.untrackedPack);
-      final String packDigest = sha256.convert(pack).toString();
-      Sidecar of(
-        String platform, {
-        String? digest,
-        List<String> problems = const [],
-      }) => Sidecar(
-        module: 'rules_flutter',
-        platform: platform,
-        version: '3.47.9',
-        sha256: sha256.convert(archive).toString(),
-        problems: const [],
-        untrackedPackSha256: digest,
-        untrackedPackProblems: problems,
-      );
-      final Sidecar ships = of('linux-x64', digest: packDigest);
-      final Sidecar differs = of(
-        'macos-arm64',
-        problems: ['untracked_pack/flutter.pack: a != b'],
-      );
-      expect(Sidecar.parse(ships.encode()).untrackedPackSha256, packDigest);
-      expect(
-        Sidecar.parse(differs.encode()).untrackedPackProblems,
-        differs.untrackedPackProblems,
-      );
-      final ToolSet flutter = toolSets['rules_flutter']!;
-      final result = toolsTable(
-        set: flutter,
-        tag: 't',
-        download: 'd',
-        archives: {ships: archive, differs: archive},
-        untrackedPacks: {ships: pack},
-      );
-      final tools = result.table['tools']! as Map<String, Object?>;
-      final platforms = tools['3.47.9']! as Map<String, Object?>;
-      expect(
-        platforms['linux-x64'],
-        containsPair('untracked_pack', {
-          'url': 'd/t/t-untracked_pack-3.47.9-linux-x64.tar.gz',
-          'sha256': packDigest,
-        }),
-      );
-      // The tools of a platform ship also when its untracked pack does not, and
-      // the notes say so.
-      expect((platforms['macos-arm64']! as Map<String, Object?>).keys, [
-        'url',
-        'sha256',
-      ]);
-      expect(result.trackedOnly, ['macos-arm64']);
-      expect(
-        toolsNote(
-          table: result.table,
-          differed: const [],
-          missing: const [],
-          trackedOnly: result.trackedOnly,
-        ),
-        'Prebuilt tools: linux-x64 (3.47.9), macos-arm64 (3.47.9). With '
-        '`test_track_widget_creation` off, `package:flutter` is compiled in the '
-        'project on: macos-arm64 (two builds of it differed there).',
-      );
-      expect(
-        () => toolsTable(
+    for (final (OwnPack own, OwnPack other, String note) in [
+      (
+        OwnPack.untracked,
+        OwnPack.web,
+        'With `test_track_widget_creation` off, `package:flutter` is compiled '
+            'in the project on: macos-arm64 (3.47.9) '
+            '(two builds of it differed there).',
+      ),
+      (
+        OwnPack.web,
+        OwnPack.untracked,
+        'With `web_debug_compiler=dartdevc`, `package:flutter` is compiled in '
+            'the project on: macos-arm64 (3.47.9) (no archive of it was '
+            'built, checked and uploaded there).',
+      ),
+    ]) {
+      test('the ${own.id} ships as its own archive, or not at all', () {
+        final split = splitSet({
+          ...files,
+          '${own.dir}flutter.pack': [7],
+          '${own.dir}pack.json': [8],
+          '${other.dir}flutter.pack': [9],
+        });
+        expect(split.tools.keys, unorderedEquals(files.keys));
+        expect(split.packs, {
+          own: {
+            'flutter.pack': [7],
+            'pack.json': [8],
+          },
+          other: {
+            'flutter.pack': [9],
+          },
+        });
+        expect(splitSet(files).packs, isEmpty);
+        final List<int> archive = tarGz(split.tools);
+        final List<int> pack = tarGz(split.packs[own]!);
+        final List<int> otherPack = tarGz(split.packs[other]!);
+        final String packDigest = sha256.convert(pack).toString();
+        final String otherDigest = sha256.convert(otherPack).toString();
+        Sidecar of(
+          String platform, {
+          required Map<OwnPack, String> digests,
+          Map<OwnPack, List<String>> problems = const {},
+        }) => Sidecar(
+          module: 'rules_flutter',
+          platform: platform,
+          version: '3.47.9',
+          sha256: sha256.convert(archive).toString(),
+          problems: const [],
+          packSha256: digests,
+          packProblems: problems,
+        );
+        final Sidecar ships = of(
+          'linux-x64',
+          digests: {own: packDigest, other: otherDigest},
+        );
+        final Sidecar differs = of(
+          'macos-arm64',
+          digests: {other: otherDigest},
+          problems: {
+            own: ['${own.dir}flutter.pack: a != b'],
+          },
+        );
+        expect(Sidecar.parse(ships.encode()).packSha256, ships.packSha256);
+        expect(Sidecar.parse(ships.encode()).packProblems, isEmpty);
+        expect(
+          Sidecar.parse(differs.encode()).packProblems,
+          differs.packProblems,
+        );
+        final ToolSet flutter = toolSets['rules_flutter']!;
+        final result = toolsTable(
+          set: flutter,
+          tag: 't',
+          download: 'd',
+          archives: {ships: archive, differs: archive},
+          packs: {
+            ships: {own: pack, other: otherPack},
+            differs: {other: otherPack},
+          },
+        );
+        final tools = result.table['tools']! as Map<String, Object?>;
+        final platforms = tools['3.47.9']! as Map<String, Object?>;
+        expect(
+          platforms['linux-x64'],
+          allOf(
+            containsPair(own.id, {
+              'url': 'd/t/t-${own.id}-3.47.9-linux-x64.tar.gz',
+              'sha256': packDigest,
+            }),
+            containsPair(other.id, {
+              'url': 'd/t/t-${other.id}-3.47.9-linux-x64.tar.gz',
+              'sha256': otherDigest,
+            }),
+          ),
+        );
+        // The tools and the other pack of a platform ship also when this one
+        // does not, and the notes say so.
+        expect((platforms['macos-arm64']! as Map<String, Object?>).keys, [
+          'url',
+          'sha256',
+          other.id,
+        ]);
+        expect(result.packless, {
+          own: ['macos-arm64 (3.47.9)'],
+        });
+        expect(
+          toolsNote(
+            table: result.table,
+            differed: const [],
+            missing: const [],
+            packless: result.packless,
+          ),
+          'Prebuilt tools: linux-x64 (3.47.9), macos-arm64 (3.47.9). $note',
+        );
+        // Another archive than the sidecar's never ships.
+        Map<String, Object?> wrong() => toolsTable(
           set: flutter,
           tag: 't',
           download: 'd',
           archives: {ships: archive},
-          untrackedPacks: {
-            ships: [0],
+          packs: {
+            ships: {
+              own: [0],
+              other: otherPack,
+            },
           },
-        ),
-        throwsFormatException,
-      );
+        ).table;
+        if (own.strict) {
+          expect(wrong, throwsFormatException);
+        } else {
+          expect(jsonEncode(wrong()), isNot(contains(own.id)));
+        }
+      });
+    }
+
+    group('a release without one web pack', () {
+      late _Consumer consumer;
+      setUp(() {
+        final Directory dir = Directory.systemTemp.createTempSync('packless_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        consumer = _Consumer(dir);
+      });
+
+      /// What `tools build` leaves for [platform], in the two uploads of the job.
+      Directory job(
+        String platform,
+        SetFiles set, [
+        _Failed failed = const {},
+      ]) {
+        final dir = Directory(
+          p.join(consumer.root.path, 'artifacts', 'prebuilt-tools-$platform'),
+        )..createSync(recursive: true);
+        final split = splitSet(set);
+        final List<int> tools = tarGz(split.tools);
+        final packs = {
+          for (final MapEntry(:key, :value) in split.packs.entries)
+            if (!failed.containsKey(key)) key: tarGz(value),
+        };
+        final String base = p.join(dir.path, Sidecar.baseName(platform));
+        File('$base.tar.gz').writeAsBytesSync(tools);
+        packs.forEach(
+          (pack, bytes) =>
+              File(p.join(dir.path, pack.fileName(platform)))
+                  .writeAsBytesSync(bytes),
+        );
+        File('$base.json').writeAsStringSync(
+          Sidecar(
+            module: 'rules_flutter',
+            platform: platform,
+            version: _Consumer.version,
+            sha256: sha256.convert(tools).toString(),
+            problems: const [],
+            packSha256: {
+              for (final MapEntry(:key, :value) in packs.entries)
+                key: sha256.convert(value).toString(),
+            },
+            packProblems: failed,
+          ).encode(),
+        );
+        return dir;
+      }
+
+      /// As the workflow does: the web pack goes up apart.
+      File upload(Directory dir, String platform) {
+        final String name = OwnPack.web.fileName(platform);
+        final to = Directory('${dir.path}-web_pack')..createSync();
+        return File(p.join(dir.path, name)).renameSync(p.join(to.path, name));
+      }
+
+      /// The release of what the jobs left: all of both platforms, except the
+      /// web pack of macos-arm64, which the notes name.
+      void expectComplete() {
+        const tag = 'rules_flutter-v1.0.0';
+        final out = Directory(p.join(consumer.root.path, 'out'))..createSync();
+        final result = shipTools(
+          set: toolSets['rules_flutter']!,
+          tag: tag,
+          download: 'd',
+          artifacts: Directory(p.join(consumer.root.path, 'artifacts')),
+          out: out,
+        );
+        final tools = result.table['tools']! as Map<String, Object?>;
+        final table = tools[_Consumer.version]! as Map<String, Object?>;
+        expect((table['linux-x64']! as Map<String, Object?>).keys, [
+          'url',
+          'sha256',
+          'untracked_pack',
+          'web_pack',
+        ]);
+        expect((table['macos-arm64']! as Map<String, Object?>).keys, [
+          'url',
+          'sha256',
+          'untracked_pack',
+        ]);
+        expect(
+          out.listSync().map((e) => p.basename(e.path)),
+          unorderedEquals([
+            for (final platform in ['linux-x64', 'macos-arm64']) ...[
+              assetName(tag, _Consumer.version, platform),
+              OwnPack.untracked.assetName(tag, _Consumer.version, platform),
+            ],
+            OwnPack.web.assetName(tag, _Consumer.version, 'linux-x64'),
+          ]),
+        );
+        expect(
+          result.note,
+          contains(
+            'With `web_debug_compiler=dartdevc`, `package:flutter` is compiled '
+            'in the project on: macos-arm64 (3.47.9) (',
+          ),
+        );
+        expect(result.note, isNot(contains('test_track_widget_creation')));
+      }
+
+      test('that cannot be built', () async {
+        final good = await addPack(consumer.job('linux-x64'), consumer.tools);
+        expect(good.failures, isEmpty);
+        upload(job('linux-x64', good.files), 'linux-x64');
+        consumer
+          ..reset()
+          ..fails = (kind, _) => kind == PackKind.web;
+        final bad = await addPack(consumer.job('macos-arm64'), consumer.tools);
+        expect(bad.failures.keys, [OwnPack.web]);
+        expect(splitSet(bad.files).packs.keys, [OwnPack.untracked]);
+        // Also when only one of the two builds fails.
+        final sorted = sortDifferences(
+          differences(good.files, bad.files),
+          bad.failures,
+        );
+        expect(sorted.problems, isEmpty);
+        expect(sorted.packProblems.keys, [OwnPack.web]);
+        job('macos-arm64', good.files, sorted.packProblems);
+        expectComplete();
+        consumer
+          ..reset()
+          ..fails = (kind, _) => kind == PackKind.untracked;
+        await expectLater(
+          addPack(consumer.job('macos-arm64'), consumer.tools),
+          throwsStateError,
+        );
+      });
+
+      for (final (String what, void Function(_Consumer) spoil) in [
+        ('whose compile fails', (c) => c.fails = (k, _) => k == PackKind.web),
+        ('that is not taken', (c) => c.misses = PackKind.web),
+        ('with other bytes', (c) => c.otherBytes = PackKind.web),
+        ('that every build fetches', (c) => c.fetchesWeb = true),
+      ]) {
+        test('$what in the check', () async {
+          final set = await addPack(consumer.job('linux-x64'), consumer.tools);
+          for (final platform in ['linux-x64', 'macos-arm64']) {
+            final Directory dir = job(platform, set.files);
+            Future<_Failed> check() async => checkPack(
+              consumer.job(platform),
+              File(p.join(dir.path, '${Sidecar.baseName(platform)}.tar.gz'))
+                  .readAsBytesSync(),
+              packsBeside(dir.path, platform),
+            );
+            consumer.reset();
+            expect(await check(), isEmpty);
+            // The host that checks everything takes the other path.
+            consumer.reset();
+            spoil(consumer);
+            final _Failed failures = await check();
+            expect(failures.keys, [OwnPack.web]);
+            if (platform == 'linux-x64') {
+              upload(dir, platform);
+              continue;
+            }
+            dropPacks(dir, platform, failures);
+            expect(packsBeside(dir.path, platform).keys, [OwnPack.untracked]);
+            // The job's warning reads it there.
+            final left = Sidecar.parse(
+              File(p.join(dir.path, '${Sidecar.baseName(platform)}.json'))
+                  .readAsStringSync(),
+            );
+            expect(left.packSha256.keys, [OwnPack.untracked]);
+            expect(left.packProblems, failures);
+          }
+          expectComplete();
+        });
+      }
+
+      test('fails no check of another pack, which stays strict', () async {
+        final set = await addPack(consumer.job('linux-x64'), consumer.tools);
+        for (final platform in ['linux-x64', 'macos-arm64']) {
+          final Directory dir = job(platform, set.files);
+          for (final kind in [PackKind.tracked, PackKind.untracked]) {
+            consumer
+              ..reset()
+              ..otherBytes = kind;
+            await expectLater(
+              checkPack(
+                consumer.job(platform),
+                File(p.join(dir.path, '${Sidecar.baseName(platform)}.tar.gz'))
+                    .readAsBytesSync(),
+                packsBeside(dir.path, platform),
+              ),
+              throwsStateError,
+            );
+          }
+        }
+      });
+
+      for (final (String what, void Function(File) spoil) in [
+        ('not uploaded', (f) => f.parent.deleteSync(recursive: true)),
+        ('uploaded in part', (f) => f.writeAsBytesSync([0])),
+      ]) {
+        test('$what', () async {
+          final set = await addPack(consumer.job('linux-x64'), consumer.tools);
+          upload(job('linux-x64', set.files), 'linux-x64');
+          spoil(upload(job('macos-arm64', set.files), 'macos-arm64'));
+          expectComplete();
+        });
+      }
     });
 
     test('untarGz reads back what tarGz wrote', () {
@@ -1606,3 +1856,114 @@ archive_override(
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.28.3/rules_dart-v0.28.3.tar.gz"],
 )
 ''';
+
+typedef _Failed = Map<OwnPack, List<String>>;
+
+/// The consumer builds of `addPack` and `checkPack` without a Bazel: [_run]
+/// leaves the files that those functions read.
+class _Consumer {
+  _Consumer(this.root) {
+    void write(String path, String content) =>
+        File(p.join(root.path, 'repo', 'rules_flutter', path))
+          ..createSync(recursive: true)
+          ..writeAsStringSync(content);
+    write(
+      'MODULE.bazel',
+      'bazel_dep(name = "ai_rules_dart", version = "1.0.0")',
+    );
+    write('.bazelversion', '9.0.0');
+    write('flutter/private/prebuilt_tools.json', '{}');
+    write('tools/module_pack/$version/a.lock', 'a');
+    write('tools/module_pack/$version/b.lock', 'b');
+    write('tools/module_pack/$version/check/c.lock', 'c');
+  }
+
+  static const version = '3.47.9';
+
+  final Directory root;
+
+  /// Which builds fail.
+  bool Function(PackKind kind, List<String> args) fails = (_, _) => false;
+
+  /// The kind whose pack is not taken, and the one whose pack has other bytes
+  /// than a compile.
+  PackKind? misses, otherBytes;
+
+  /// Whether each build fetches the web pack.
+  bool fetchesWeb = false;
+
+  final SetFiles tools = {
+    'tools.json': utf8.encode('{"flutter_version": "$version"}'),
+    'files/module_compiler.aot': [1, 2, 3],
+  };
+
+  Directory get _base => Directory(p.join(root.path, 'base'));
+
+  void reset() {
+    fails = (_, _) => false;
+    misses = otherBytes = null;
+    fetchesWeb = false;
+    if (_base.existsSync()) _base.deleteSync(recursive: true);
+  }
+
+  PackJob job(String platform) => (
+    root: p.join(root.path, 'repo'),
+    work: p.join(root.path, 'work'),
+    n: 1,
+    platform: platform,
+    bazel: 'bazel',
+    run: _run,
+  );
+
+  Future<String> _run(
+    String exe,
+    List<String> args,
+    String dir, {
+    bool capture = false,
+  }) async {
+    final out = Directory(p.join(_base.path, 'execroot', 'bazel-out'));
+    if (args.contains('output_base')) return '${_base.path}\n';
+    if (args.contains('execution_root')) return '${out.parent.path}\n';
+    if (args.contains('clean')) {
+      if (out.existsSync()) out.deleteSync(recursive: true);
+      out.createSync(recursive: true);
+    } else if (args.contains('run')) {
+      File(args[args.indexOf('--') + 1]).writeAsBytesSync([7]);
+    } else if (args.contains('build') || args.contains('test')) {
+      _build(args, out);
+    }
+    return '';
+  }
+
+  void _build(List<String> args, Directory out) {
+    final bool wasm = args.contains('--nobuild');
+    final PackKind kind = wasm
+        ? PackKind.untracked
+        : PackKind.values.lastWhere((k) => k.build.every(args.contains));
+    if (!wasm && fails(kind, args)) throw StateError('the build failed');
+    Directory(p.join(_base.path, 'external')).createSync(recursive: true);
+    for (final other in PackKind.values) {
+      final OwnPack? pack = other.own;
+      if (pack == null) continue;
+      if (other.index > kind.index && !(fetchesWeb && !pack.strict)) continue;
+      Directory(p.join(_base.path, 'external', 'rules_flutter_${pack.id}_x'))
+          .createSync(recursive: true);
+    }
+    if (wasm) return;
+    final bool hit = !args.any((a) => a.endsWith('empty.pack'));
+    final String module = p.join(
+      out.path,
+      'k8-fastbuild/bin/external/deps__flutter/${kind.module}',
+    );
+    File('${module}jsmod')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(hit && otherBytes == kind ? 'other' : 'compiled');
+    File('${module}module_pack').writeAsStringSync('pack');
+    File(p.join(_base.path, 'bazel-workers', 'worker.log'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        'prebuilt=${hit && misses != kind ? 'hit' : 'miss'}\n',
+        mode: FileMode.append,
+      );
+  }
+}

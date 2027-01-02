@@ -17,7 +17,10 @@ may name a second archive, `"untracked_pack": {"url": ..., "sha256": ...}`:
 `package:flutter` compiled in advance as tests without widget creation tracking
 compile it. The toolchain names it in a `select()` on
 `//flutter:test_track_widget_creation`, so it is fetched only where that
-setting is off. The table in the repository is empty, and `--repo_env=RULES_DART_TOOLS=source`
+setting is off. `"web_pack"` names a third one in the same way: `package:flutter`
+compiled for a debug web application's modules, which
+`//flutter/private:web_module_pack` names only where an application compiles
+them (`//flutter:web_debug_compiler`). The table in the repository is empty, and `--repo_env=RULES_DART_TOOLS=source`
 turns it off as it does rules_dart's.
 
 An engine repository of a listed version and host takes the archive's module
@@ -84,6 +87,18 @@ def _archive_repo_name(version, host_platform):
 
 def _untracked_pack_repo_name(version, host_platform):
     return "rules_flutter_untracked_pack_%s_%s" % (version.replace(".", "_"), host_platform)
+
+def _web_pack_repo_name(version, host_platform):
+    return "rules_flutter_web_pack_%s_%s" % (version.replace(".", "_"), host_platform)
+
+def _exec_files_impl(ctx):
+    return [DefaultInfo(files = depset(ctx.files.src))]
+
+exec_files = rule(
+    implementation = _exec_files_impl,
+    doc = "The files of `src` in the exec configuration, where the hub's aliases choose by host.",
+    attrs = {"src": attr.label(mandatory = True, cfg = "exec", allow_files = True)},
+)
 
 def _stage(ctx, src, outputs):
     out = ctx.actions.declare_file("%s/files/%s" % (ctx.label.name, src.basename))
@@ -229,7 +244,7 @@ flutter_tools_archive_repo = repository_rule(
 )
 
 def flutter_untracked_pack_repo_impl(rctx):
-    """Fetches a release's `package:flutter` compiled in advance without widget creation tracking.
+    """Fetches a release's `package:flutter` compiled in advance: without widget creation tracking, or for the web.
 
     Args:
       rctx: The repository context.
@@ -253,13 +268,20 @@ filegroup(name = "module_pack", srcs = [%r], visibility = ["//visibility:public"
 
 flutter_untracked_pack_repo = repository_rule(
     implementation = flutter_untracked_pack_repo_impl,
-    doc = "One archive of `package:flutter` compiled in advance without widget creation tracking: one Flutter version, one platform.",
+    doc = "One archive of `package:flutter` compiled in advance, without widget creation tracking or for the web: one Flutter version, one platform.",
     attrs = {
         "url": attr.string(mandatory = True, doc = "Where the release published the archive."),
         "sha256": attr.string(mandatory = True, doc = "The archive's checksum, from the table."),
         "flutter_version": attr.string(mandatory = True, doc = "The Flutter version the table lists the archive under."),
     },
 )
+
+_HUB_ALIAS = """
+alias(
+    name = {name},
+    actual = select({arms}),
+    visibility = ["//visibility:public"],
+)"""
 
 def flutter_tools_hub_repo_impl(rctx):
     """Generates the `@rules_flutter_tools` hub BUILD file.
@@ -283,12 +305,13 @@ config_setting(
             for host in rctx.attr.platforms
         }
         arms["//conditions:default"] = rctx.attr.sources[name]
-        lines.append("""
-alias(
-    name = {name},
-    actual = select({arms}),
-    visibility = ["//visibility:public"],
-)""".format(name = repr(name), arms = repr(arms)))
+        lines.append(_HUB_ALIAS.format(name = repr(name), arms = repr(arms)))
+    arms = {
+        ":exec_" + host: "@%s//:module_pack" % _web_pack_repo_name(rctx.attr.flutter_version, host)
+        for host in rctx.attr.web_packs
+    }
+    arms["//conditions:default"] = rctx.attr.no_pack
+    lines.append(_HUB_ALIAS.format(name = repr("web_module_pack"), arms = repr(arms)))
     rctx.file("BUILD.bazel", "\n".join(lines) + "\n")
     return rctx.repo_metadata(reproducible = True)
 
@@ -299,6 +322,8 @@ flutter_tools_hub_repo = repository_rule(
         "flutter_version": attr.string(doc = "The Flutter version whose prebuilt tools the hub offers."),
         "platforms": attr.string_list(doc = "The host platforms (`HOST_PLATFORMS` keys) with an archive of that version."),
         "sources": attr.string_dict(mandatory = True, doc = "Tool name to the canonical label of its source target."),
+        "web_packs": attr.string_list(doc = "Those of `platforms` with an archive of `package:flutter` for the web."),
+        "no_pack": attr.string(mandatory = True, doc = "The canonical label of what stands for no pack."),
     },
 )
 
@@ -318,8 +343,8 @@ def flutter_prebuilt_tools(
         in unit tests).
       hub_rule: Repository rule declaring the hub repository (overridable in
         unit tests).
-      untracked_pack_rule: Repository rule declaring one `untracked_pack`
-        repository (overridable in unit tests).
+      untracked_pack_rule: Repository rule declaring one `untracked_pack` or
+        `web_pack` repository (overridable in unit tests).
 
     Returns:
       struct(tools, untracked_packs), each `{flutter version: {host platform:
@@ -329,6 +354,7 @@ def flutter_prebuilt_tools(
     table = prebuilt_tools_table(module_ctx, _TABLE)
     repos = {}
     packs = {}
+    web_packs = []
     for version, by_platform in table.items():
         for key, entry in by_platform.items():
             host = _host_platform(key)
@@ -342,6 +368,17 @@ def flutter_prebuilt_tools(
                 flutter_version = version,
             )
             repos.setdefault(version, {})[host] = repo
+            web_pack = entry.get("web_pack")
+
+            # The hub offers the default version's alone: with another one the project compiles the module.
+            if web_pack != None and version == default_version:
+                untracked_pack_rule(
+                    name = _web_pack_repo_name(version, host),
+                    url = web_pack["url"],
+                    sha256 = web_pack["sha256"],
+                    flutter_version = version,
+                )
+                web_packs.append(host)
             pack = entry.get("untracked_pack")
             if pack == None:
                 continue
@@ -357,5 +394,7 @@ def flutter_prebuilt_tools(
         flutter_version = default_version,
         platforms = sorted(repos.get(default_version, {}).keys()),
         sources = {name: str(Label("//flutter/private/tools:" + name)) for name in FLUTTER_PREBUILT_TOOLS},
+        web_packs = sorted(web_packs),
+        no_pack = str(Label("//flutter/private:no_module_pack")),
     )
     return struct(tools = repos, untracked_packs = packs)
