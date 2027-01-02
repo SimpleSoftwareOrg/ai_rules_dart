@@ -242,6 +242,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | `dart_link_hook` and `link_hook_assets` | `@rules_dart//dart:defs.bzl`, `flutter_application` | recorded uses and link hooks are stable in the Dart SDK |
 | `owned` and `edges` of `DartKernelInfo` | `@rules_dart//dart:providers.bzl` | #765 settles their shape |
 | `dart_module_compiler_sources` and `module_compiler_sources` of `dart_register_toolchains` | `@rules_dart//dart:repositories.bzl`, `@rules_dart//dart:toolchain.bzl` | for unlisted Dart versions whose module compiler is not pinned |
+| `reload_compiler`: the flag, and the field of `DartSdkInfo` and attribute of `dart_toolchain` of that name | `@rules_dart//dart:reload_compiler`, `@rules_dart//dart:toolchain.bzl` | whole hot reload sessions on every platform are proven with it (#2032); until then an edit that it judges wrongly would leave old code running: use the SDK's own compiler when in doubt (#2038) |
 | `gradle_fallback` of `flutter_android_pin` | `@rules_flutter//flutter:android.bzl` | not planned: non-hermetic Gradle fallback for plugin projects the model cannot express |
 | `flutter_dev` on iOS and macOS | `@rules_flutter//tools/flutter_dev` | its tests run in CI (planned for 1.2.0) |
 | `flutter_dev` with Windows and Linux targets | `@rules_flutter//tools/flutter_dev` | the desktop platforms are stable |

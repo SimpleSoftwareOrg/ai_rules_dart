@@ -1,0 +1,68 @@
+name: perf-lab os tests
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+permissions: {contents: read}
+jobs:
+  e2e-hot-reload-linux:
+    defaults:
+      run:
+        working-directory: rules_flutter
+    name: E2E nightly hot reload (Linux desktop, ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./rules_flutter/.github/actions/free-disk
+      - uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: start
+      - name: Enable Linux sandbox user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+            startup --host_jvm_args=-Xmx2g
+            build --local_resources=cpu=4
+            build --local_resources=memory=HOST_RAM*.6
+      - name: Wait for Android SDK packages
+        uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: wait
+      - name: Point Bazel at the runner's Android SDK and NDK
+        run: |
+          test -n "$ANDROID_HOME" || { echo "ANDROID_HOME is not set"; exit 1; }
+          ndk="$ANDROID_HOME/ndk/$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)"
+          test -d "$ndk" || { echo "no NDK under $ANDROID_HOME/ndk"; exit 1; }
+          {
+            echo ""
+            echo "build --repo_env=ANDROID_HOME=$ANDROID_HOME"
+            echo "build --repo_env=ANDROID_NDK_HOME=$ndk"
+          } >> ~/.bazelrc
+          {
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_NDK_HOME=$ndk"
+          } >> "$GITHUB_ENV"
+      - name: Install Xvfb and Linux desktop runtime dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            xvfb libgtk-3-0 libgl1-mesa-dri libegl1 libgles2 ninja-build clang cmake pkg-config
+      - name: Build flutter_dev and agent_e2e
+        run: |
+          bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e
+          {
+            echo "FLUTTER_DEV=$PWD/bazel-bin/tools/flutter_dev/flutter_dev"
+            echo "AGENT_E2E=$PWD/bazel-bin/tools/flutter_dev/agent_e2e"
+          } >> "$GITHUB_ENV"
+          bazel shutdown
+      - name: Run hot-reload driver on Linux desktop (3.47.9 default & 3.50.3 newest)
+        run: |
+          # The first line also runs on pushes to main (flutter-ci.yaml, dev-loop-linux).
+          .github/scripts/dev_loop_linux.sh 3.47.9 25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a
+          .github/scripts/dev_loop_linux.sh 3.50.3 2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce \
+            --may-have-no-compiler
+          rm -rf "$RUNNER_TEMP/flutter-sdk/3.50.3"

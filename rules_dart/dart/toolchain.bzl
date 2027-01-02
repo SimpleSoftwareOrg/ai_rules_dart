@@ -9,6 +9,8 @@ load(
 )
 load("//dart/private:module_compiler_versions.bzl", "module_compiler_sources_label")
 load("//dart/private:prebuilt_tools.bzl", "MODULE_COMPILER_ABI", "PrebuiltToolAbiInfo", "prebuilt_tool_labels")
+load("//dart/private:reload_compiler.bzl", _dart_reload_compiler = "dart_reload_compiler")
+load("//dart/private:reload_compiler_versions.bzl", "reload_compiler_line", "reload_compiler_sources_label")
 
 visibility("public")
 
@@ -34,6 +36,7 @@ DartSdkInfo = provider(
         "patched_gen_kernel": "File or None: The `gen_kernel` AOT snapshot with comma-splitting disabled, or `None` when the SDK names no `gen_kernel` snapshot. One action per SDK, like `patched_kernel_worker`.",
         "kernel_module_files": "struct or None: The `compile_files` a modular kernel compile and link run from, found once per toolchain: `dartvm`, `dartaotruntime` and `platform_dill` (`vm_platform_strong.dill`). The last two are `None` when the SDK lacks either. Optional: a `DartSdkInfo` without it has the files searched for in `compile_files` instead.",
         "module_compiler": "File or None: the module compiler of this SDK (`//dart/private/tools:module_compiler.dart`), an AOT snapshot built from the SDK tag's own front end and run by this SDK's `dartaotruntime`. `None` when the toolchain names no `module_compiler`: the SDK version has no pinned source closure, and no kernel module can be compiled with it.",
+        "reload_compiler": "File or None: Experimental. The reload compiler of this SDK, an AOT snapshot that this SDK's `dartaotruntime` runs with the arguments of the SDK's `frontend_server`. An edit that it judges wrongly would leave old code running: use the SDK's own compiler when in doubt (#2038). `None` unless `@rules_dart//dart:reload_compiler` is on, and for an SDK version that has none (see `//dart/private:reload_compiler_versions.bzl`).",
         "prebuilt_tools": "dict[str, Target]: A release's prebuilt AOT snapshots of rules_dart's tools, built by this SDK, by tool name (see `//dart/private:prebuilt_tools.bzl`). Empty when the release has none for this SDK's version and host. Optional: a `DartSdkInfo` without it builds every tool from source.",
     },
 )
@@ -395,6 +398,7 @@ def _dart_toolchain_impl(ctx):
         ),
         kernel_module_files = kernel_module_files,
         module_compiler = ctx.file.module_compiler,
+        reload_compiler = ctx.file.reload_compiler,
         prebuilt_tools = dict(ctx.attr.prebuilt_tools),
     )
 
@@ -434,9 +438,10 @@ def _dart_toolchain_impl(ctx):
         default,
         toolchain_info,
         template_variables,
-        # So the tool can be built by itself: `--output_groups=module_compiler`.
+        # So each tool can be built by itself: `--output_groups=module_compiler`.
         OutputGroupInfo(
             module_compiler = depset([dart_sdk_info.module_compiler] if dart_sdk_info.module_compiler != None else []),
+            reload_compiler = depset([dart_sdk_info.reload_compiler] if dart_sdk_info.reload_compiler != None else []),
         ),
     ]
 
@@ -487,6 +492,11 @@ dart_toolchain = rule(
             doc = "The module compiler of this SDK (a `dart_module_compiler` target, built from the pinned sources of the SDK's version). Leave unset for an SDK version without pinned sources: no kernel module can then be compiled with this SDK.",
             allow_single_file = True,
             # One per SDK, whatever configuration the modules are compiled in.
+            cfg = "exec",
+        ),
+        "reload_compiler": attr.label(
+            doc = "Experimental. The reload compiler of this SDK. An edit that it judges wrongly would leave old code running: use the SDK's own compiler when in doubt (#2038). `declare_dart_sdk_toolchains` sets it only when `@rules_dart//dart:reload_compiler` is on, so that no other build fetches its sources.",
+            allow_single_file = True,
             cfg = "exec",
         ),
         "prebuilt_tools": attr.string_keyed_label_dict(
@@ -670,6 +680,41 @@ def _declare_sdk_filegroups(prefix, sdk_root_name):
         visibility = ["//visibility:public"],
     )
 
+def _declare_reload_compiler(version, dart, exec_compatible_with):
+    """Declares `:reload_compiler` for an SDK version that has one.
+
+    Args:
+      version: The Dart SDK version.
+      dart: The SDK's `dart` executable.
+      exec_compatible_with: The constraints of the machine the SDK runs on.
+
+    Returns:
+      The `reload_compiler` of the `dart_toolchain`: a `select`, so that the
+      sources are fetched only by a build that turned the flag on, or None.
+    """
+    sources = reload_compiler_sources_label(version)
+    if sources == None:
+        return None
+    _dart_reload_compiler(
+        name = "reload_compiler",
+        compile_files = ":compile_files",
+        dart = dart,
+        exec_compatible_with = exec_compatible_with,
+        macho = select({
+            "@platforms//os:macos": True,
+            "//conditions:default": False,
+        }),
+        patches = reload_compiler_line(version).patches,
+        sources = sources,
+        tags = ["manual"],
+        version = version,
+        visibility = ["//visibility:public"],
+    )
+    return select({
+        Label("//dart/private:reload_compiler_on"): ":reload_compiler",
+        "//conditions:default": None,
+    })
+
 # Public macro exported by `//dart:toolchain.bzl` and `//dart:repositories.bzl`
 # that declares the fixed suite of SDK filegroups (`sdk_root`, `compile_files`,
 # `runtime_files`, `analyze_files`) and `dart_toolchain` targets; its positional
@@ -758,6 +803,7 @@ def declare_dart_sdk_toolchains(
         exec_compatible_with = exec_compatible_with,
         module_compiler = module_compiler,
         prebuilt_tools = prebuilt.tools if prebuilt else {},
+        reload_compiler = _declare_reload_compiler(version, dart, exec_compatible_with),
         runtime_files = ":runtime_files",
         sdk_root = sdk_root_label,
         version = version,
