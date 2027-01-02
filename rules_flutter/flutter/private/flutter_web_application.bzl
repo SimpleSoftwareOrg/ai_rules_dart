@@ -831,8 +831,9 @@ flutter_web_bundle = rule(
                   "`compiler` says: one whole-program compile, as in a release. " +
                   "\"dartdevc\" compiles each library to a module of JavaScript, as " +
                   "`flutter run -d chrome` does, so that an edit compiles the edited " +
-                  "library alone; the page then renders with CanvasKit, and a setting " +
-                  "of the whole-program compilers (`minify_js`, " +
+                  "library alone. In return a clean build and each start of the page " +
+                  "cost more than with dart2wasm. The page renders with CanvasKit, and " +
+                  "a setting of the whole-program compilers (`minify_js`, " +
                   "`optimization_level_wasm`, `js_fallback`, `dump_info`, " +
                   "`enable_experiments`, ...) is refused. \"auto\" (default) follows " +
                   "`--@rules_flutter//flutter:web_debug_compiler`, which is \"same\" " +
