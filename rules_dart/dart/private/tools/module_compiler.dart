@@ -2812,6 +2812,9 @@ class Compiler {
       final fe.InitializedCompilerState? kept = moduleId != null
           ? module?.state ?? started
           : _states.remove(stateKey);
+      if (persistent && kept != null && module == null) {
+        _moveSameOutlines(kept, platform, outlines, inputDigests);
+      }
       // What the front end had loaded of each input, to count what it loads.
       final List<Object?>? before = timing == null
           ? null
@@ -2822,9 +2825,6 @@ class Compiler {
         changed.forEach(state.incrementalCompiler!.invalidate);
         timing?.fact('changed', changedSources);
       } else {
-        if (persistent && kept != null) {
-          _moveSameOutlines(kept, platform, outlines, inputDigests);
-        }
         state = await fe.initializeIncrementalCompiler(
           kept,
           {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
