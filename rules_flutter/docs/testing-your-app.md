@@ -304,7 +304,7 @@ What it does not do:
 - `matchesGoldenFile` fails the test with that reason. Compare golden files in a `flutter_test`.
 - The page has no assets, and `rootBundle.load` never answers, both as in stock.
 - A test that never answers ends with the time limit of the Bazel target, not after stock's 30 seconds. The message names the file.
-- No coverage, no WebAssembly and no release mode: `-c opt` is refused.
+- No coverage: `bazel coverage` runs the test and counts nothing. No WebAssembly and no release mode: `-c opt` is refused.
 - `@Timeout`, `@Retry` and `@OnPlatform` of the file and `dart_test.yaml` are not read.
 
 It runs on Linux and macOS; other platforms skip it.
