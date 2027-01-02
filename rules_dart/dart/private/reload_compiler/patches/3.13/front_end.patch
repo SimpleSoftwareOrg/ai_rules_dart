@@ -21,7 +21,18 @@
    bool _invalidatedBecauseOfPackageUpdate = false;
 
    DillTarget? _dillLoadedData;
-@@ -532,6 +539,7 @@
+@@ -338,6 +345,10 @@
+       _benchmarker
+       // Coverage-ignore(suite): Not run.
+       ?.enterPhase(BenchmarkPhases.incremental_invalidate);
++      narrow.dropUnused(entryPoints, [
++        for (DillLibraryBuilder builder in _userBuilders?.values ?? const [])
++          builder.library,
++      ]);
+       Set<Uri?> invalidatedUris = this._invalidatedUris.toSet();
+       _invalidateNotKeptUserBuilders(invalidatedUris);
+       ReusageResult? reusedResult = _computeReusedLibraries(
+@@ -532,6 +543,7 @@
          currentKernelTarget.loader.libraries,
        );
        Map<Uri, Source> uriToSource = componentWithDill!.uriToSource;
@@ -29,7 +40,7 @@
 
        _benchmarker
        // Coverage-ignore(suite): Not run.
-@@ -704,6 +712,10 @@
+@@ -704,6 +716,10 @@
      }
      nextGoodKernelTarget.loader.clearSourceLibraryBuilders();
      if (changed) {
@@ -40,7 +51,7 @@
        // We suppress finalization errors because they have already been
        // reported.
        _dillLoadedData!.buildOutlines(suppressFinalizationErrors: true);
-@@ -744,6 +756,19 @@
+@@ -744,6 +760,19 @@
          replacementNameSpaceMap = null;
        }
      }
@@ -60,7 +71,7 @@
      nextGoodKernelTarget.loader.referenceMap.clear();
      nextGoodKernelTarget.loader.hierarchyBuilder.clear();
      nextGoodKernelTarget.loader.membersBuilder.clear();
-@@ -935,7 +960,9 @@
+@@ -935,7 +964,9 @@
              .readAsEntryPoint(
                library.importUri,
                fileUri: library.fileUri,
@@ -71,7 +82,7 @@
              );
          rebuildBodiesMap[library] = newMainCompilationUnit;
        }
-@@ -1193,6 +1220,7 @@
+@@ -1193,6 +1224,7 @@
        );
        return null;
      }
@@ -79,7 +90,7 @@
      if (reusedResult.directlyInvalidated.isEmpty) {
        recorderForTesting?.recordAdvancedInvalidationResult(
          AdvancedInvalidationResult.noDirectlyInvalidated,
-@@ -1210,7 +1238,7 @@
+@@ -1210,7 +1242,7 @@
      // Figure out if the file(s) have changed outline, or we can just
      // rebuild the bodies.
      for (DillLibraryBuilder builder in reusedResult.directlyInvalidated) {
@@ -88,18 +99,21 @@
          assert(builder.library.problemsAsJson!.isNotEmpty);
          recorderForTesting?.recordAdvancedInvalidationResult(
            AdvancedInvalidationResult.problemsInLibrary,
-@@ -1261,7 +1289,9 @@
+@@ -1261,7 +1293,12 @@
              experimentalFeatures: experimentalFeatures,
            );
          }
 -        if (before != now) {
 +        if (before != now && now != null && narrow.active) {
-+          narrow.outlineChanged(before, now);
++          if (!narrow.outlineChanged(before, now)) {
++            narrow.takeWide();
++            return null;
++          }
 +        } else if (before != now) {
            recorderForTesting?.recordAdvancedInvalidationResult(
              AdvancedInvalidationResult.outlineChange,
            );
-@@ -1293,7 +1323,8 @@
+@@ -1293,7 +1330,8 @@
              continue;
            }
            for (Supertype supertype in c.implementedTypes) {
@@ -109,7 +123,7 @@
                // This is probably a mixin from one of the libraries we want
                // to rebuild only the body of.
                // TODO(jensj): We can probably add this to the rebuildBodies
-@@ -1354,6 +1385,25 @@
+@@ -1354,6 +1392,25 @@
          }
        }
      }
