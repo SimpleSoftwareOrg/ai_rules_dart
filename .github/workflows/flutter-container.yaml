@@ -1,4 +1,4 @@
-# The Linux image that builds iOS simulator apps on a Mac (rules_flutter/docs/flutter-container.md): tested on a pull request
+# The Linux image that builds debug apps for iOS simulators, Android, macOS and the web on a Mac (rules_flutter/docs/flutter-container.md): tested on a pull request
 # that changes it, and published to ghcr.io from main. A workflow of its own, as no job of the CI reads these files and
 # only this one may write packages. A published version is never replaced: a change to the image needs a new version, which
 # is the tag that `flutter-container` names.
@@ -45,7 +45,22 @@ jobs:
           fi
       - run: python3 -I "$FOLDER/test/launcher_test.py"
       - run: docker build -t flutter-container:test "$FOLDER"
-      - run: python3 -I "$FOLDER/test/image_test.py" flutter-container:test
+      # Android's aapt2 is an x86-64 program. The container engines for a Mac emulate that as they are; this runner does not.
+      - run: docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.1@sha256:d3b963f787999e6c0219a48dba02978769286ff61a5f4d26245cb6a6e5567ea3 --install amd64
+      # Of the Android SDK, a debug app needs the platform, and its C code the NDK. Of the NDK the image takes what is the same
+      # for every host, never its programs.
+      - name: Android platform 36 and NDK
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk/platforms" "$RUNNER_TEMP/sdk/ndk"
+          for pin in android_platform_36:platforms android_ndk:ndk; do
+            url=$(jq -r ".${pin%:*}.url" ops/ci-runner/pins.json)
+            curl -fsSL --retry 5 -o "$RUNNER_TEMP/part.zip" "$url"
+            echo "$(jq -r ".${pin%:*}.sha256" ops/ci-runner/pins.json)  $RUNNER_TEMP/part.zip" | sha256sum -c
+            unzip -q "$RUNNER_TEMP/part.zip" -d "$RUNNER_TEMP/sdk/${pin#*:}"
+            rm "$RUNNER_TEMP/part.zip"
+          done
+          mv "$RUNNER_TEMP"/sdk/ndk/android-ndk-* "$RUNNER_TEMP/sdk/ndk/$(jq -r .android_ndk.version ops/ci-runner/pins.json)"
+      - run: python3 -I "$FOLDER/test/image_test.py" flutter-container:test "$RUNNER_TEMP/sdk"
   publish:
     name: image (publish)
     needs: test
@@ -92,7 +107,7 @@ jobs:
           grep -qE "$missing" <<<"$found" || { echo "::error::$found"; exit 1; }
           docker build -t "$IMAGE:$version" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$version" \
-            --label "org.opencontainers.image.description=Builds Flutter apps for the iOS simulator on a Mac, with the Mac's own Xcode" "$FOLDER"
+            --label "org.opencontainers.image.description=Builds and tests Flutter apps for iOS simulators, Android, macOS and the web on a Mac, with the Mac's own Xcode and Android SDK" "$FOLDER"
           docker push "$IMAGE:$version"
           digest=$(docker image inspect -f '{{index .RepoDigests 0}}' "$IMAGE:$version")
           echo "digest=${digest#*@}" >>"$GITHUB_OUTPUT"

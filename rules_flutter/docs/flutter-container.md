@@ -1,25 +1,34 @@
-# iOS simulator apps from a container on a Mac
+# Flutter apps from a container on a Mac
 
-`flutter-container` runs Bazel in a Linux container on your Mac. It builds a debug app for the iOS simulator, runs your
-tests, and starts the app in the simulator of the Mac. The project needs no change for it: the same `flutter_ios_app`
-builds with Xcode on the Mac and here. Use it to keep a build, or an agent that builds, away from the rest of the Mac.
+`flutter-container` runs Bazel in a Linux container on your Mac. From the same code it builds debug apps for the iOS
+simulator, Android, macOS and the web, runs your tests, and starts the apps on the Mac. The project needs no change for it. Use it
+to keep a build, or an agent that builds, away from the rest of the Mac.
 
-The image holds no Apple software. Your own Xcode is mounted into the container, which cannot write to it.
+The image holds neither Apple's software nor the Android SDK. The Mac's own are mounted into the container, which cannot
+write to them.
 
-| | |
-|---|---|
-| Needs | a Mac with an Apple chip, Xcode with an iOS simulator, and Docker Desktop, OrbStack or Colima |
-| Builds | debug apps for the simulator (arm64), with plugins, pods, Swift and storyboards |
-| Tests | `flutter_test` and the other tests that run on Linux |
-| Does not build | apps for a device, release and profile apps, macOS apps: use Xcode on the Mac |
-| Tested with | `rules_flutter` 1.19.0, Xcode 27.3, Colima. Docker Desktop and OrbStack are not tested yet |
+| | iOS | macOS | Android | Web |
+|---|---|---|---|---|
+| Needs on the Mac | Xcode with an iOS simulator | Xcode | the Android SDK with the platform and the NDK that the app names; to run it, an emulator or a phone | a browser |
+| Builds | debug apps for the simulator (arm64), with plugins, pods, Swift and storyboards | debug apps (arm64) | debug APKs, with plugins in Kotlin, Java, C and C++ (CMake) | `flutter_web_app` |
+| Needs `rules_flutter` | 1.19.0 | 1.19.0 | 1.20.0 | 1.19.0; 1.20.0 for integration tests |
+| `run` starts it | in the simulator | as an app of the Mac, in the App Sandbox | on the device that `adb` sees, else on your first emulator | in the browser, at an address of this Mac |
+| Does not build | apps for a device, release and profile apps | release and profile apps, a certificate's signature | release and profile apps | |
+
+Also needed: a Mac with an Apple chip, and Docker Desktop, OrbStack or Colima. Tested with Xcode 27.3 and Colima; Docker
+Desktop and OrbStack are not tested yet.
+
+`flutter_test` and the other tests that run on Linux run in the container, and so do `flutter_integration_test` with
+`platform = "web"` and `dart_web_test`, in the headless Chrome that the rules pin. Integration tests for iOS, Android and macOS
+need a simulator, an emulator or a Mac, so they run on the Mac.
 
 ## Start
 
-1. Give the container engine 6 GB of memory or more, and disk space for the image (about 5 GB) and each project (4 GB or more), and let it see Xcode and your projects:
+1. Give the container engine 6 GB of memory or more, and disk space for the image (about 5 GB) and each project (5 GB for one platform, 13 GB for all), and let it see Xcode, the Android SDK and your projects:
 
    - **Colima**: `colima start --vm-type vz --mount-type virtiofs --cpu 4 --memory 6 --mount /Applications/Xcode.app --mount "$HOME:w"`.
-     A narrower folder than `$HOME` is better, if all your projects are in it.
+     A narrower folder than `$HOME` is better, if all your projects are in it. Then add the Android SDK:
+     `--mount "$HOME/Library/Android/sdk"`.
    - **Docker Desktop**: Settings, Resources, File sharing: add `/Applications/Xcode.app`.
    - **OrbStack** shares the Mac's files as it is.
 
@@ -27,29 +36,33 @@ The image holds no Apple software. Your own Xcode is mounted into the container,
 
    ```sh
    mkdir -p ~/.local/bin
-   docker run --rm ghcr.io/simplesoftwareorg/rules-flutter-container:1.0.0 cat /opt/flutter_container/flutter-container > ~/.local/bin/flutter-container
+   docker run --rm ghcr.io/simplesoftwareorg/rules-flutter-container:1.1.0 cat /opt/flutter_container/flutter-container > ~/.local/bin/flutter-container
    chmod +x ~/.local/bin/flutter-container
    ```
 
 3. In the folder of your project's `MODULE.bazel`:
 
    ```sh
-   flutter-container build //:app_ios   # build/flutter_container/<name>.app
-   flutter-container run //:app_ios     # the same, then start it in the simulator
-   flutter-container test //...         # the tests, on Linux
+   flutter-container run //:app_ios       # build/flutter_container/<name>.app, started in the simulator
+   flutter-container run //:app_macos     # build/flutter_container/<name>.app, started on the Mac
+   flutter-container run //:app_android   # build/flutter_container/app_android/*.apk, started on the emulator or phone
+   flutter-container run //:app_web       # build/flutter_container/app_web, opened in the browser
+   flutter-container build //:app_ios     # only build it
+   flutter-container test //...           # the tests, on Linux
    ```
 
 The first build downloads Flutter and compiles everything, which takes minutes. The container stays up between commands,
 so the next builds take seconds. `flutter-container stop` ends it; the downloads and build results stay, in a
 volume of the container engine for each project. `flutter-container clean` deletes them.
 
-`flutter-container bazel ...` runs any other Bazel command. Give it `--config=ios_container` for an iOS target.
+`flutter-container bazel ...` runs any other Bazel command. Give it `--config=ios_container` for an iOS target
+and `--config=macos_container` for a macOS target.
 `flutter-container help` lists the commands and the environment variables, such as `FLUTTER_CONTAINER_DEVICE` for another simulator.
 
 ## Storyboards
 
-Only Apple's `ibtool` compiles a storyboard, and it does not run on Linux. The two that `flutter create` writes
-(`Main.storyboard` and `LaunchScreen.storyboard`) come compiled with the image. When you have changed one, or a pod brings
+Only Apple's `ibtool` compiles a storyboard, and it does not run on Linux. What `flutter create` writes
+(`Main.storyboard`, `LaunchScreen.storyboard`, and `MainMenu.xib` of macOS) comes compiled with the image. When you have changed one, or a pod brings
 one, the build stops and names it. Then, on the Mac:
 
 ```sh
@@ -62,8 +75,8 @@ gives an app with an old screen.
 
 ## What it isolates
 
-The container runs as your user, without privileges, and sees two folders of the Mac: the project, and Xcode
-read-only. Each project has a cache of its own. It has network access, which Bazel needs for its downloads.
+The container runs as your user, without privileges, and sees these folders of the Mac: the project, and Xcode and the
+Android SDK read-only. The launcher prints the project's folder when it starts a container. Each project has a cache of its own. It has network access, which Bazel needs for its downloads.
 
 What it does not do:
 
@@ -72,12 +85,19 @@ What it does not do:
 - **A shared cache is shared trust.** With `FLUTTER_CONTAINER_CACHE` two projects can use one cache, and save the downloads. What runs
   in one can then read and change what Bazel runs for the other.
 - **An app in the simulator is a program of your Mac.** The simulator is no sandbox: the app runs as your user, outside the
-  container. `flutter-container run` starts one only when you call it.
+  container. An Android app runs in the emulator or on the phone, and a web app in your browser, which confine it as any other.
+  `flutter-container run` starts one only when you call it.
+- **A macOS app is a program of your Mac too,** and here macOS confines it. `flutter-container run` copies the app out of the
+  project and signs it ad hoc with the App Sandbox: it may use the network and files that you pick, and nothing else of yours.
+  The entitlements of the project are not used, so a feature that needs another one (the camera, say) fails until you build the
+  app on the Mac. An app in `build/flutter_container` that you open by hand is not confined.
+- **A tool that starts the launcher must set `PWD`** to its folder, as a shell does. The launcher compares the two to notice a
+  folder that was replaced by a link. Start no container in a folder below a project whose container runs.
 
 An agent can work in the container, in `flutter-container shell`. Install it in an image of your own:
 
 ```dockerfile
-FROM ghcr.io/simplesoftwareorg/rules-flutter-container:1.0.0
+FROM ghcr.io/simplesoftwareorg/rules-flutter-container:1.1.0
 USER root
 RUN apt-get update && apt-get install -y nodejs npm   # what your agent needs
 USER 1000:1000
@@ -87,14 +107,24 @@ USER 1000:1000
 docker build -t my-flutter-container . && FLUTTER_CONTAINER_IMAGE=my-flutter-container flutter-container shell
 ```
 
-There it runs `container build //:app_ios` and `bazel test //...`. You look at the app with `flutter-container run //:app_ios`
-on the Mac.
+There it runs `container build //:app_ios` (or `app_macos`, `app_android`, `app_web`) and
+`bazel test //...`. You look at the app with `flutter-container run` on the Mac.
 
 ## When something fails
 
 **Xcode is not found** ("no Xcode with the iOS simulator's SDK at /opt/Xcode.app"). The engine's virtual machine does not
 see the folder: add it as in [Start](#start), then `flutter-container stop`. With more than one Xcode, set `XCODE_APP` or
 `xcode-select`.
+
+**The Android SDK is not found or empty.** The launcher takes `ANDROID_HOME`, else `~/Library/Android/sdk`. The virtual machine
+must see that folder too: add it as in [Start](#start), then `flutter-container stop`. When the build names missing packages,
+install them on the Mac with `sdkmanager` or Android Studio.
+
+**"aapt2 is a program for x86-64".** Google has the Android build tools for no other Linux. Docker Desktop, OrbStack and Colima
+emulate x86-64 as they are; for Colima, `binfmt: true` in its configuration is the switch.
+
+**The phone has the app with another signature** (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Remove it with
+`adb uninstall <application id>` once; that deletes its data.
 
 **"no MODULE.bazel in ..." or "reached through a link".** The launcher mounts the folder it is called in and never looks for
 another, as what runs in the container could lead it there.
@@ -114,7 +144,7 @@ Please open an issue with that line.
 where one came from with:
 
 ```sh
-gh attestation verify oci://ghcr.io/simplesoftwareorg/rules-flutter-container:1.0.0 --owner SimpleSoftwareOrg
+gh attestation verify oci://ghcr.io/simplesoftwareorg/rules-flutter-container:1.1.0 --owner SimpleSoftwareOrg
 ```
 
 To build it yourself: `docker build -t flutter-container:mine rules_flutter/tools/flutter_container`, then set

@@ -28,6 +28,7 @@ bazel build //:app_ios
 
 # The same in a Linux container on the Mac (rules_flutter/docs/flutter-container.md)
 flutter-container run //:app_ios
+flutter-container run //:app_web
 ```
 
 ## What to change first

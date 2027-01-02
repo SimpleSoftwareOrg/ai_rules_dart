@@ -57,7 +57,9 @@ def _host(os):
     if "mac" in name or "darwin" in name:
         # The NDK ships one universal host directory on macOS.
         return struct(os = "osx", ndk = "darwin-x86_64", exe = "")
-    if arch not in ("amd64", "x86_64"):
+
+    # Google has x86-64 tools only for Linux. An arm64 computer runs them where the kernel emulates x86-64 (binfmt).
+    if arch not in ("amd64", "x86_64", "aarch64", "arm64"):
         fail("android_model: the Android SDK has no build tools for Linux on %s" % arch)
     return struct(os = "linux", ndk = "linux-x86_64", exe = "")
 
