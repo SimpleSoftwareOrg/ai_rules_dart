@@ -149,6 +149,13 @@ class AppCompiler {
     )..stock = stock;
   }
 
+  /// Whether [compile] reads what it gave, to compare it. Not for a count of
+  /// what the compiler alone costs.
+  static bool takesImages = true;
+
+  /// How many libraries the last [compile] gave.
+  int libraries = 0;
+
   /// What the programs are for: the VM, or Flutter.
   static Target Function(TargetFlags) target = VmTarget.new;
 
@@ -197,7 +204,10 @@ class AppCompiler {
     NarrowReload.tell = (line) => told = line;
     final IncrementalCompilerResult result = await _compiler.compile();
     final Component component = result.component;
-    if (errors.isEmpty) _sent = _images(component);
+    if (errors.isEmpty && takesImages) _sent = _images(component);
+    libraries = component.libraries
+        .where((library) => !library.importUri.isScheme('dart'))
+        .length;
     kernel = _written(component);
   }
 

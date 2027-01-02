@@ -63,3 +63,27 @@ _LAUNCHERS = [
     )
     for line in _VERSIONS
 ]
+
+# Edits of real packages, by hand; only this target fetches them:
+#   bazel run //dart/private/reload_compiler/test:real_3.13 -- --program=state --seed=1 --edits=80
+[
+    dart_binary(
+        name = "real_" + line,
+        testonly = True,
+        srcs = ["launcher.dart"],
+        args = [
+            "$(rlocationpath :reload_series_%s)" % line,
+            "real",
+            "--packages-at=$(rlocationpath @reload_compiler_real_packages//:packages.txt)",
+        ],
+        data = [
+            ":reload_series_" + line,
+            "@reload_compiler_real_packages//:packages",
+            "@reload_compiler_real_packages//:packages.txt",
+        ],
+        main = "run.dart",
+        tags = ["manual"],
+        deps = ["//dart/runfiles"],
+    )
+    for line in _VERSIONS
+]

@@ -131,6 +131,38 @@ It does not make: conditional imports, `// @dart=` comments, augmentations, FFI
 classes (there are cases with them), and what else a Flutter app adds: assets and
 plugins. Whole sessions with Flutter are tested with `flutter_dev`.
 
+## Real code
+
+`real` makes its edits in published packages instead of random programs: code
+that people wrote, with its long chains of imports, its generics and the names
+that hundreds of classes share. By hand only; the first run fetches the packages
+of `real_packages.bzl`, each with a fixed version and checksum:
+
+```sh
+bazel run //dart/private/reload_compiler/test:real_3.13 -- --program=state --seed=1 --edits=80
+```
+
+`--program` is one of `builders`, `state`, `data`, `markup`, `assets`, and
+`flutter` with `--flutter=` and a Flutter SDK, whose `platform_strong.dill` has
+to be the last `--platform`. Each is a small app over a few packages
+(`real_app.dart`): eight libraries in a row that use what the packages declare,
+half of it through subclasses, and have what packages seldom do, such as constant
+constructors of extension types.
+
+`real_source.dart` parses every file and finds the places, `real_edits.dart`
+changes one: a declaration more, fewer, twice, with another name, type,
+parameter, default, modifier, annotation or superclass, another import or export,
+or only a comment. It prefers names that many files have. Two or three edits at
+once are about the same names. Each edit is undone, or the next one comes on top
+of it; an edit with errors is cured; and there are hot restarts and rejected edits
+between them. The last line of a run is JSON: for each kind of edit and each
+kind of declaration how many edits, how many with errors, how many left to the
+stock way, and how many libraries each compiler compiled.
+
+`--save=DIRECTORY` keeps every fault with the edits before it, and
+`--again=DIRECTORY --shrink` makes a small program of them. `comparison`, which
+CI runs, checks that every kind of edit still finds a place.
+
 ## The files
 
 - `program.dart`: a program as a value. `generator.dart`, `names.dart`: random
@@ -144,6 +176,8 @@ plugins. Whole sessions with Flutter are tested with `flutter_dev`.
   the test leaves each rule out (`NarrowReload.broken`) and wants to see the
   case differ. `open` marks a fault that is not cured yet: the case is run and
   reported. Once it passes the test fails, until the mark is taken away.
+- `real_series.dart`, `real_app.dart`, `real_source.dart`, `real_edits.dart`,
+  `real_small.dart`, `real_check.dart`: the edits of real packages.
 - `reload_series.dart`: the program. `launcher.dart`, `run.dart`: what starts it.
 
 A new rule in the compiler (`NarrowReload.rules`) needs a case here that names

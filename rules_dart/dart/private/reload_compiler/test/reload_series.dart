@@ -12,10 +12,13 @@ import 'case_runs.dart';
 import 'generator.dart';
 import 'names.dart';
 import 'program.dart';
+import 'real_check.dart';
+import 'real_series.dart';
 import 'series.dart';
 import 'session.dart';
 
-const _usage = '''
+const _usage =
+    '''
 reload_series COMMAND --platform=FILE [OPTIONS]
 
   series      random programs and edits:
@@ -35,6 +38,7 @@ reload_series COMMAND --platform=FILE [OPTIONS]
                 --all                with --broken: also those that do not
                                      say that they need the rule
   comparison  checks that the comparison sees a wrong library
+$realUsage
   rules       the names of the rules that can be left out
 
   --broken=RULE leaves out a rule of the reload compiler, and `cases` runs those
@@ -96,7 +100,11 @@ Future<void> main(List<String> arguments) async {
         show: options.containsKey('show'),
       ),
     ),
-    'comparison' => report(await checkComparison(platform)),
+    'real' => await runReal(platform, options),
+    'comparison' => report([
+      ...await checkComparison(platform),
+      ...checkRealEdits(),
+    ]),
     _ => 2,
   };
   if (exitCode == 2) stdout.writeln(_usage);
