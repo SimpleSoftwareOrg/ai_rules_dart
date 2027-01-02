@@ -57,6 +57,23 @@ commands:
         - "Bad state: deep fault — ü"
         - "Invalid argument(s): later"
         - one is not two
+  - name: a passing test on web modules parses no source map
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:maps_test
+    min_tests_executed: 1
+  - name: web modules report set-up, late and skipped cases with their lines
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:report_test_on_modules
+    expect:
+      non_zero: true
+      output_contains:
+        - "+1 ~1 -3: Some tests failed."
+        - "Bad state: deep fault — ü"
+        - package:web_test/faults.dart 3:18
+        - test/report_test.dart 13:39
+        - test/report_test.dart 21:20
+        - test/report_test.dart 25:20
+        - "Skip: not today"
   - name: the parity tests pass as compiled by dart2js
     os: [linux, macos]
     run: bazel test --test_output=errors //:parity
