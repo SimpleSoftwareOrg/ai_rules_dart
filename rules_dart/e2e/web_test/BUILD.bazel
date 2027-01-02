@@ -3,6 +3,7 @@ load(
     "dart_analysis_config",
     "dart_analysis_options",
     "dart_library",
+    "dart_web_test",
 )
 load("@rules_dart//dart/internal:web_modules.bzl", "web_modules_test")  # buildifier: disable=bzl-visibility
 load("//fixture:stock_module.bzl", "both_ways_test", "stock_module")
