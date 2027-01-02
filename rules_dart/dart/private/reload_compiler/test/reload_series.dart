@@ -13,6 +13,7 @@ import 'generator.dart';
 import 'names.dart';
 import 'program.dart';
 import 'real_check.dart';
+import 'real_replay.dart';
 import 'real_series.dart';
 import 'series.dart';
 import 'session.dart';
@@ -39,6 +40,7 @@ reload_series COMMAND --platform=FILE [OPTIONS]
                                      say that they need the rule
   comparison  checks that the comparison sees a wrong library
 $realUsage
+$replayUsage
   rules       the names of the rules that can be left out
 
   --broken=RULE leaves out a rule of the reload compiler, and `cases` runs those
@@ -101,6 +103,7 @@ Future<void> main(List<String> arguments) async {
       ),
     ),
     'real' => await runReal(platform, options),
+    'replay' => await runReplay(platform, options),
     'comparison' => report([
       ...await checkComparison(platform),
       ...checkRealEdits(),

@@ -163,6 +163,28 @@ stock way, and how many libraries each compiler compiled.
 `--again=DIRECTORY --shrink` makes a small program of them. `comparison`, which
 CI runs, checks that every kind of edit still finds a place.
 
+### The history of an app
+
+`replay` shows what the compiler is worth in daily work. It takes the git
+history of a Flutter app, splits each commit into the saves that a person would
+make, and reloads them one after the other, each compared with stock:
+
+```sh
+bazel run //dart/private/reload_compiler/test:run_3.13 -- replay --platform=PLATFORM \
+  --repository=CLONE --config=CHECKOUT/.dart_tool/package_config.json --to=COMMIT --commits=60
+```
+
+The app is cloned, and its packages fetched with `pub get`, by hand. `PLATFORM`
+is the `platform_strong.dill` of a Flutter with the same Dart version. How a
+commit is split is a guess, and the number of saves with errors depends on it, so
+run all of `--order=careful`, `plain` and `commit`. `--daily=100` makes plain
+edits instead: a changed body, text, colour or constant, another widget in
+`build()`, a new field, method or parameter with its use.
+
+Each line of the output is JSON: how many libraries each compiler compiled for
+the save, and why the reload compiler went the stock way. `--alone=stock` and
+`--alone=reload` run one compiler only and say what it cost.
+
 ## The files
 
 - `program.dart`: a program as a value. `generator.dart`, `names.dart`: random
@@ -178,6 +200,8 @@ CI runs, checks that every kind of edit still finds a place.
   reported. Once it passes the test fails, until the mark is taken away.
 - `real_series.dart`, `real_app.dart`, `real_source.dart`, `real_edits.dart`,
   `real_small.dart`, `real_check.dart`: the edits of real packages.
+- `real_replay.dart`, `real_history.dart`, `real_daily.dart`: the history of an
+  app, and plain edits in it.
 - `reload_series.dart`: the program. `launcher.dart`, `run.dart`: what starts it.
 
 A new rule in the compiler (`NarrowReload.rules`) needs a case here that names
