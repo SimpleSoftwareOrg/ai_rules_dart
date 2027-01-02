@@ -146,19 +146,25 @@ jobs:
             tools=-; scanner=-
             sed -n '/"problems"/,$p' "$side"
           fi
-          pack=-
-          [[ -f "$out/untracked_pack-$PLATFORM.tar.gz" ]] &&
-            pack=$(wc -c <"$out/untracked_pack-$PLATFORM.tar.gz" | tr -d ' ')
-          if grep -qs '"untracked_pack_problems"' "$side"; then
-            pack="none, two builds differ"
-            echo "::warning title=$MODULE $PLATFORM ships no untracked pack::two builds of package:flutter without widget creation tracking differ"
-          fi
-          line="prebuilt tools: $MODULE $PLATFORM: $verdict; tools archive $tools bytes; scanner archive $scanner bytes; untracked pack $pack"
+          # The size of the archive $1, or why there is none; $2 says what it is.
+          pack_size() {
+            if grep -qs "\"${1}_problems\"" "$side"; then
+              echo "::warning title=$MODULE $PLATFORM ships no $1::two builds of package:flutter $2 differ" >&2
+              echo "none, two builds differ"
+            elif [[ -f "$out/$1-$PLATFORM.tar.gz" ]]; then
+              wc -c <"$out/$1-$PLATFORM.tar.gz" | tr -d ' '
+            else
+              echo -
+            fi
+          }
+          untracked=$(pack_size untracked_pack "without widget creation tracking")
+          web=$(pack_size web_pack "for debug web applications")
+          line="prebuilt tools: $MODULE $PLATFORM: $verdict; tools archive $tools bytes; scanner archive $scanner bytes; untracked pack $untracked; web pack $web"
           echo "$line"
           {
-            echo '| module | platform | builds | tools archive bytes | scanner archive bytes | untracked pack bytes |'
-            echo '|---|---|---|---|---|---|'
-            echo "| $MODULE | $PLATFORM | $verdict | $tools | $scanner | $pack |"
+            echo '| module | platform | builds | tools archive bytes | scanner archive bytes | untracked pack bytes | web pack bytes |'
+            echo '|---|---|---|---|---|---|---|'
+            echo "| $MODULE | $PLATFORM | $verdict | $tools | $scanner | $untracked | $web |"
           } >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

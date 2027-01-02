@@ -185,6 +185,7 @@ jobs:
             !${{ runner.temp }}/archives/*-tools-*.tar.gz
             !${{ runner.temp }}/archives/*-pub_scanner-*.tar.gz
             !${{ runner.temp }}/archives/*-untracked_pack-*.tar.gz
+            !${{ runner.temp }}/archives/*-web_pack-*.tar.gz
           if-no-files-found: error
           retention-days: 7
 

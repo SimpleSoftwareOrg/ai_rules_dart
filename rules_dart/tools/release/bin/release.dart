@@ -88,8 +88,9 @@ Commands (each takes --module=rules_dart|rules_flutter)
                          per lock in rules_flutter/tools/module_pack/V, and puts
                          the merge of them in the archive. The same without
                          widget creation tracking goes into
-                         untracked_pack-P.tar.gz; when only that one differs, the
-                         platform ships without it.
+                         untracked_pack-P.tar.gz, and for debug web applications
+                         on modules into web_pack-P.tar.gz; when only such a one
+                         differs, the platform ships without it.
   tools pack-check --platform=P --out=DIR --work=DIR [--bazel=CMD]
                          Exit 1 unless a real flutter_test of an empty project
                          takes package:flutter from the pack of the archive in
@@ -485,9 +486,6 @@ Future<void> _tools(
       await _toolsBuild(root, set, options);
     case 'pack-check':
       final String platform = _option(options, 'platform');
-      final untrackedPack = File(
-        p.join(_option(options, 'out'), Sidecar.untrackedPackName(platform)),
-      );
       await checkPack(
         (
           root: root,
@@ -503,7 +501,7 @@ Future<void> _tools(
             '${Sidecar.baseName(platform)}.tar.gz',
           ),
         ).readAsBytesSync(),
-        untrackedPack.existsSync() ? untrackedPack.readAsBytesSync() : null,
+        _packsBeside(_option(options, 'out'), platform),
       );
     case 'table':
       _toolsTable(set, options);
@@ -527,6 +525,14 @@ Future<void> _tools(
       exit(2);
   }
 }
+
+/// The pack archives a job for [platform] left in [dir].
+Map<OwnPack, List<int>> _packsBeside(String dir, String platform) => {
+  for (final pack in OwnPack.values)
+    if (File(p.join(dir, pack.fileName(platform))) case final File file
+        when file.existsSync())
+      pack: file.readAsBytesSync(),
+};
 
 /// Makes the macOS executables among [files] reproducible (see
 /// `normalizeScratchPath`) and signs each again with `codesign`: ad hoc, with
@@ -658,15 +664,13 @@ Future<void> _toolsBuild(
     exit(1);
   }
   final List<String> all = differences(builds[0], builds[1]);
-  // The untracked pack can stay away: a project then compiles the module.
-  final List<String> packProblems = [
-    for (final l in all)
-      if (l.startsWith(untrackedPackDir)) l,
-  ];
-  final List<String> problems = [
-    for (final l in all)
-      if (!l.startsWith(untrackedPackDir)) l,
-  ];
+  // A pack of its own can stay away: a project then compiles the module.
+  final packProblems = <OwnPack, List<String>>{};
+  final problems = <String>[];
+  for (final l in all) {
+    final OwnPack? pack = ownPackOf(l);
+    (pack == null ? problems : packProblems.putIfAbsent(pack, () => [])).add(l);
+  }
   // A pack that differs must not end as a release without tools.
   if (problems.any((l) => l.contains(packFile))) {
     stderr.writeln('release: ${problems.join('\n')}');
@@ -675,7 +679,7 @@ Future<void> _toolsBuild(
   final String base = Sidecar.baseName(platform);
   String? digest;
   String? scannerDigest;
-  String? untrackedPackDigest;
+  final packDigests = <OwnPack, String>{};
   final List<String> elf = elfOnMacos(platform, builds.first);
   if (elf.isNotEmpty) {
     stderr.writeln('release: ${set.target} on $platform:');
@@ -702,21 +706,23 @@ Future<void> _toolsBuild(
       );
       await _scannerSmoke(scanner, work.path, platform);
     }
-    if (packProblems.isNotEmpty) {
-      stderr.writeln(
-        'tools: ${set.module} $version $platform ships without '
-        'package:flutter compiled without widget creation tracking, two builds '
-        'of it differ:',
-      );
-      packProblems.forEach((l) => stderr.writeln('  $l'));
-    } else if (split.untrackedPack.isNotEmpty) {
-      final List<int> pack = tarGz(split.untrackedPack);
-      File(p.join(out.path, Sidecar.untrackedPackName(platform)))
-          .writeAsBytesSync(pack);
-      untrackedPackDigest = sha256.convert(pack).toString();
+    for (final MapEntry(key: pack, value: files) in split.packs.entries) {
+      if (packProblems[pack] case final List<String> differ) {
+        stderr.writeln(
+          'tools: ${set.module} $version $platform ships without its '
+          '${pack.id}, two builds of it differ:',
+        );
+        differ.forEach((l) => stderr.writeln('  $l'));
+        continue;
+      }
+      final List<int> archive = tarGz(files);
+      File(p.join(out.path, pack.fileName(platform))).writeAsBytesSync(archive);
+      final String digest = packDigests[pack] = sha256
+          .convert(archive)
+          .toString();
       stdout.writeln(
-        'tools: ${set.module} $version untracked pack $platform: '
-        '${pack.length} bytes, reproducible, $untrackedPackDigest',
+        'tools: ${set.module} $version ${pack.id} $platform: '
+        '${archive.length} bytes, reproducible, $digest',
       );
     }
   } else {
@@ -734,8 +740,8 @@ Future<void> _toolsBuild(
       sha256: digest,
       problems: problems,
       pubScannerSha256: scannerDigest,
-      untrackedPackSha256: untrackedPackDigest,
-      untrackedPackProblems: problems.isEmpty ? packProblems : const [],
+      packSha256: packDigests,
+      packProblems: problems.isEmpty ? packProblems : const {},
     ).encode(),
   );
 }
@@ -826,8 +832,7 @@ void _toolsTable(ToolSet set, Map<String, String> options) {
   final scanners = <Sidecar, List<int>?>{};
   final Map<Sidecar, File> files = {};
   final Map<Sidecar, File> scannerFiles = {};
-  final untrackedPacks = <Sidecar, List<int>?>{};
-  final Map<Sidecar, File> untrackedPackFiles = {};
+  final packs = <Sidecar, Map<OwnPack, List<int>>>{};
   if (artifacts.existsSync()) {
     for (final e in artifacts.listSync(recursive: true)) {
       final String name = p.basename(e.path);
@@ -844,11 +849,7 @@ void _toolsTable(ToolSet set, Map<String, String> options) {
       );
       scanners[s] = scanner.existsSync() ? scanner.readAsBytesSync() : null;
       scannerFiles[s] = scanner;
-      final pack = File(
-        p.join(p.dirname(e.path), Sidecar.untrackedPackName(s.platform)),
-      );
-      untrackedPacks[s] = pack.existsSync() ? pack.readAsBytesSync() : null;
-      untrackedPackFiles[s] = pack;
+      packs[s] = _packsBeside(p.dirname(e.path), s.platform);
     }
   }
   final result = toolsTable(
@@ -857,20 +858,16 @@ void _toolsTable(ToolSet set, Map<String, String> options) {
     download: download,
     archives: archives,
     scanners: scanners,
-    untrackedPacks: untrackedPacks,
+    packs: packs,
   );
   for (final MapEntry<Sidecar, List<int>?> e in archives.entries) {
     if (e.key.sha256 == null) continue;
     files[e.key]!.copySync(
       p.join(out.path, assetName(tag, e.key.version, e.key.platform)),
     );
-    if (e.key.untrackedPackSha256 != null) {
-      untrackedPackFiles[e.key]!.copySync(
-        p.join(
-          out.path,
-          untrackedPackAssetName(tag, e.key.version, e.key.platform),
-        ),
-      );
+    for (final OwnPack pack in e.key.packSha256.keys) {
+      File(p.join(out.path, pack.assetName(tag, e.key.version, e.key.platform)))
+          .writeAsBytesSync(packs[e.key]![pack]!);
     }
     if (e.key.pubScannerSha256 == null) continue;
     scannerFiles[e.key]!.copySync(
@@ -889,7 +886,7 @@ void _toolsTable(ToolSet set, Map<String, String> options) {
       table: result.table,
       differed: result.differed,
       missing: result.missing,
-      trackedOnly: result.trackedOnly,
+      packless: result.packless,
     ),
   );
 }

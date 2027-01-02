@@ -21,6 +21,9 @@
 #                                          package:flutter compiled in advance
 #                                          without widget creation tracking,
 #                                          built by the same job
+#   rules_flutter-v<version>-web_pack-<flutter>-<platform>.tar.gz
+#                                          the same for debug web applications
+#                                          that compile modules
 #
 # Both are written to $RELEASE_OUT (default: the current directory). What
 # `export-ignore` in the module's .gitattributes removes is not in the
