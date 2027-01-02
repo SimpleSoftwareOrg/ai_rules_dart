@@ -77,13 +77,13 @@ void main(List<String> args) async {
     exit(64);
   }
 
+  final String? shardStatus = Platform.environment['TEST_SHARD_STATUS_FILE'];
+  if (shardStatus != null) File(shardStatus).writeAsStringSync('');
+
   if (platform == webTestPlatform) {
     final int? verdict = webTestVerdict(Platform.environment, r, testPath);
     if (verdict != null) exit(verdict);
   }
-
-  final String? shardStatus = Platform.environment['TEST_SHARD_STATUS_FILE'];
-  if (shardStatus != null) File(shardStatus).writeAsStringSync('');
 
   final PlatformLauncher launcher;
   try {
