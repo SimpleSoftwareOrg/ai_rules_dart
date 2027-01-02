@@ -1280,7 +1280,13 @@ def kernel_worker_startup_args(ctx, tool, mnemonic):
     args.add_all(kernel_worker_flags(mnemonic))
     return args
 
-def write_closure_file(ctx, output, dep_kmods, records = None, relative = False, defines = []):
+def _shared_outline_args(pair):
+    return ["--shared-outline", pair.outline.path, pair.shared_outline.path]
+
+def _shared_outline_short_args(pair):
+    return ["--shared-outline", _closure_kmod_arg(pair.outline), _closure_kmod_arg(pair.shared_outline)]
+
+def write_closure_file(ctx, output, dep_kmods, records = None, relative = False, defines = [], shared_outlines = None):
     """Writes the arguments of a module compile that grow with its closure to a file. Returns the File.
 
     As arguments of the action they would be part of its key, so a package that
@@ -1307,6 +1313,10 @@ def write_closure_file(ctx, output, dep_kmods, records = None, relative = False,
         records each read of it, and a compile with one leaves this file out
         of its unused-inputs list: every other module is the same bytes
         whatever they are.
+      shared_outlines: Optional depset of `struct(outline, shared_outline)` of
+        directory Files: for each outline of `dep_kmods` that a fix-up wrote
+        with `--fixup-note`, the shared one it may be the same as. Each is an
+        input of the compile, which reads it in place of a note.
 
     Returns:
       The declared `<output>.closure` File.
@@ -1320,6 +1330,8 @@ def write_closure_file(ctx, output, dep_kmods, records = None, relative = False,
         lines.add_all(dep_kmods, before_each = "--input-kmod", map_each = _closure_kmod_arg, expand_directories = False)
     else:
         lines.add_all(dep_kmods, before_each = "--input-kmod", expand_directories = False)
+    if shared_outlines != None:
+        lines.add_all(shared_outlines, map_each = _shared_outline_short_args if relative else _shared_outline_args)
     lines.add_all(defines, format_each = "-D%s")
     ctx.actions.write(closure_file, lines)
     return closure_file
@@ -1502,6 +1514,9 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     )
     return excluded
 
+def _shared_module_args(pair):
+    return ["--shared-module", pair.module.path, pair.shared_module.path]
+
 def kernel_link_action(
         ctx,
         dep_kmods,
@@ -1517,7 +1532,8 @@ def kernel_link_action(
         part_skip_packages = None,
         part = None,
         part_output = None,
-        texts = None):
+        texts = None,
+        shared_modules = None):
     """Links an executable's or base module's kernel from reachable module kernels.
 
     `kernel_link` reads each module's `index.json`, and writes the kernels reachable
@@ -1556,12 +1572,19 @@ def kernel_link_action(
         an empty file when the linked program does not use the part.
       texts: Optional depset of source text Files (`--output-texts` of the module compiler) the link puts
         into the kernels, for a program a debugger attaches to.
+      shared_modules: Experimental. Optional `struct(pairs, files)` for the modules of `dep_kmods` that a
+        fix-up wrote with the module compiler's `--fixup-note`: `pairs` is a depset of
+        `struct(module, shared_module)` with the directory of each and the shared one it may be the same as,
+        and `files` a depset of the shared ones. The link reads a shared module in place of a note. Not with
+        `seed_modules` or `part_of`.
     """
 
     if (part_of != None) != (part_keys_out != None):
         fail("kernel_link_action: `part_of` and `part_keys_out` must be passed together.")
     if (part != None) != (part_output != None):
         fail("kernel_link_action: `part` and `part_output` must be passed together.")
+    if shared_modules != None and (seed_modules or part_of != None):
+        fail("kernel_link_action: `shared_modules` is for the link of an `entry`.")
 
     # The module list can run long, and a Windows command line has a length limit,
     # so the arguments go in a params file. The tool expands it.
@@ -1596,6 +1619,8 @@ def kernel_link_action(
         args.add("--platform", platform_dill)
     if texts != None:
         args.add_all(texts, before_each = "--texts")
+    if shared_modules != None:
+        args.add_all(shared_modules.pairs, map_each = _shared_module_args)
     link_tool = getattr(ctx.attr, "_kernel_link", None)
     supports_label = (
         link_tool == None or
@@ -1630,6 +1655,7 @@ def kernel_link_action(
     exec_tc = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN] if EXEC_TOOLS_TOOLCHAIN in ctx.toolchains else None
     exec_sdk = exec_tc.dart_sdk_info if exec_tc != None else None
     link_tools = [platform_dill] if platform_dill != None else []
+    extra_inputs = ([texts] if texts != None else []) + ([shared_modules.files] if shared_modules != None else [])
     if exec_sdk != None:
         launch = aot_tool_launch(ctx, "_kernel_link", exec_sdk, exec_sdk.compile_files)
         direct_inputs.append(launch.tool)
@@ -1641,13 +1667,13 @@ def kernel_link_action(
         # Only the kernel-form fallback runs `dart`, which needs the VM and its snapshots; an AOT
         # link runs on `dartaotruntime`, which `launch.inputs` already carries.
         runtime = [exec_sdk.runtime_files] if launch.executable == exec_sdk.dart else []
-        transitive_inputs = [dep_kmods] + runtime + ([texts] if texts != None else [])
+        transitive_inputs = [dep_kmods] + runtime + extra_inputs
         link_tool_depsets = runtime
     else:
         link_tools.append(ctx.executable._kernel_link)
         executable = ctx.executable._kernel_link
         arguments = [args]
-        transitive_inputs = [dep_kmods] + ([texts] if texts != None else [])
+        transitive_inputs = [dep_kmods] + extra_inputs
         link_tool_depsets = []
 
     ctx.actions.run(

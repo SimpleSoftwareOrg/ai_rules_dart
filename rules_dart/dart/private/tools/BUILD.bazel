@@ -164,6 +164,7 @@ dart_test(
     srcs = [
         "kernel_link.dart",
         "lib/kernel_text.dart",
+        "lib/same_note.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
         "module_edit_series.dart",
@@ -189,6 +190,7 @@ dart_test(
     name = "module_closure_test",
     size = "small",
     srcs = [
+        "lib/same_note.dart",
         "lib/worker_protocol.dart",
         "module_closure.dart",
     ],
@@ -901,6 +903,7 @@ dart_binary(
     name = "kernel_link",
     srcs = [
         "lib/kernel_text.dart",
+        "lib/same_note.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -919,6 +922,7 @@ dart_binary(
     name = "kernel_link_reference",
     srcs = [
         "lib/kernel_text.dart",
+        "lib/same_note.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -935,6 +939,7 @@ dart_test(
     srcs = [
         "kernel_link.dart",
         "lib/kernel_text.dart",
+        "lib/same_note.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -969,6 +974,7 @@ filegroup(
         "lib/kernel_text.dart",
         "lib/layering_message.dart",
         "lib/named_files.dart",
+        "lib/same_note.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
         "library_names.dart",

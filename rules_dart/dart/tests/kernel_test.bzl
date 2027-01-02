@@ -1104,6 +1104,49 @@ def _kernel_link_label_abi_test_impl(ctx):
 
 _kernel_link_label_abi_test = unittest.make(_kernel_link_label_abi_test_impl)
 
+def _kernel_link_shared_modules_test_impl(ctx):
+    """`kernel_link_action` names each shared module beside the flavour's, and makes it an input; else nothing changes."""
+    env = unittest.begin(ctx)
+    added, runs = [], []
+
+    def _file(name):
+        return struct(basename = name, path = "out/" + name, short_path = name)
+
+    def _add_all(items, map_each = None, **_kw):
+        for item in (items.to_list() if type(items) == "depset" else items):
+            added.extend(map_each(item) if map_each else [item])
+
+    fake_ctx = struct(
+        label = "//app:app",
+        attr = struct(),
+        executable = struct(_kernel_link = _file("kernel_link.aot")),
+        toolchains = {},
+        actions = struct(
+            args = lambda: struct(
+                use_param_file = lambda *_a, **_kw: None,
+                set_param_file_format = lambda *_a, **_kw: None,
+                add = lambda *a, **_kw: added.extend(a),
+                add_all = _add_all,
+            ),
+            run = lambda **kw: runs.append(kw),
+        ),
+    )
+    module, shared = _file("app.flavour/a.kmod"), _file("a.kmod")
+    for shared_modules in [None, struct(pairs = depset([struct(module = module, shared_module = shared)]), files = depset([shared]))]:
+        kernel_link_action(
+            ctx = fake_ctx,
+            dep_kmods = depset([module]),
+            entry = _file("app.entry.kmod"),
+            output = _file("app.dill"),
+            shared_modules = shared_modules,
+        )
+    plain = ["--label=//app:app", _file("app.dill"), _file("app.entry.kmod"), module]
+    asserts.equals(env, plain + ["--shared-module", module.path, shared.path] + plain, added)
+    asserts.equals(env, [False, True], [shared in run["inputs"].to_list() for run in runs], "the shared module is an input")
+    return unittest.end(env)
+
+_kernel_link_shared_modules_test = unittest.make(_kernel_link_shared_modules_test_impl)
+
 def _outline_publish_execution_requirements_test_impl(ctx):
     env = unittest.begin(ctx)
     symlinks, spawns = [], []
@@ -1576,6 +1619,16 @@ def _closure_file_fallback_test_impl(ctx):
     mapped = rel_writes[0][1]["map_each"](rel_dep)
     asserts.equals(env, "=|bin|pkg/dep.koutline", mapped, "write_closure_file(..., relative = True) strips config to =|bin|<rel>")
     asserts.equals(env, "=-ST-123|bin|pkg/st.koutline", rel_writes[0][1]["map_each"](rel_st_dep), "preserves -ST- transition suffix")
+
+    # The shared outline beside one that a fix-up may have written as a note, under the same names.
+    pair = struct(outline = rel_dep, shared_outline = rel_st_dep)
+    for relative, expected in {
+        False: [rel_dep.path, rel_st_dep.path],
+        True: ["=|bin|pkg/dep.koutline", "=-ST-123|bin|pkg/st.koutline"],
+    }.items():
+        rel_writes.clear()
+        write_closure_file(rel_ctx, rel_out, depset([rel_dep]), relative = relative, shared_outlines = depset([pair]))
+        asserts.equals(env, ["--shared-outline"] + expected, rel_writes[1][1]["map_each"](pair), "relative = %s" % relative)
     return unittest.end(env)
 
 _closure_file_fallback_test = unittest.make(_closure_file_fallback_test_impl)
@@ -2989,6 +3042,7 @@ def kernel_test_suite(name):
         _embed_sources_wiring_test,
         _closure_config_test,
         _closure_file_fallback_test,
+        _kernel_link_shared_modules_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,
         _kernel_link_label_abi_test,

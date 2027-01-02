@@ -185,6 +185,7 @@ import 'package:yaml/yaml.dart' show loadYaml;
 
 import 'lib/layering_message.dart';
 import 'lib/named_files.dart';
+import 'lib/same_note.dart';
 import 'lib/worker_protocol.dart';
 import 'lib/worker_timing.dart';
 import 'library_names.dart';
@@ -245,7 +246,7 @@ class Request {
           inputModules.add(value(++i));
         case '--closure-file':
           final String path = inputModulesFile = value(++i);
-          _readClosureFile(path, inputModules, defines);
+          _readClosureFile(path, inputModules, sharedOutlines, defines);
         case '--closure-root':
           closureRoots.add(value(++i));
         case '--write-closure':
@@ -338,6 +339,10 @@ class Request {
           fixupDepDigests[value(++i)] = value(++i);
         case '--fixup-marker':
           fixupMarker = value(++i);
+        case '--fixup-note':
+          fixupNote = true;
+        case '--shared-outline':
+          sharedOutlines[value(++i)] = value(++i);
         default:
           final int eq = arg.indexOf('=');
           if (arg.startsWith('-D') && eq > 2) {
@@ -361,10 +366,29 @@ class Request {
         declared: declared,
         file: inputModulesFile,
       );
-      final dirs = <String>[
-        for (final mod in inputModules)
-          if (mod.startsWith('=')) ...names.directoriesOf(mod) else mod,
-      ];
+      final shared = Map.of(sharedOutlines);
+      sharedOutlines.clear();
+      final dirs = <String>[];
+      for (final mod in inputModules) {
+        final List<String> found = mod.startsWith('=')
+            ? names.directoriesOf(mod)
+            : [mod];
+        dirs.addAll(found);
+        if (shared[mod] case final String other) {
+          final String at = switch (other.startsWith('=')
+              ? names.directoriesOf(other)
+              : [other]) {
+            [final only] => only,
+            final several => throw FormatException(
+              '$inputModulesFile: --shared-outline "$other" names '
+              '${several.isEmpty ? 'a module again' : 'more than one module: ${several.join(' and ')}'}.',
+            ),
+          };
+          for (final dir in found) {
+            sharedOutlines[dir] = at;
+          }
+        }
+      }
       inputModules
         ..clear()
         ..addAll(dirs);
@@ -412,11 +436,16 @@ class Request {
     }
     if ((fixupOf == null) != (fixupMarker == null) ||
         (fixupOf == null &&
-            (fixupDeps.isNotEmpty || fixupDepDigests.isNotEmpty))) {
+            (fixupDeps.isNotEmpty ||
+                fixupDepDigests.isNotEmpty ||
+                fixupNote))) {
       throw const FormatException(
-        '--fixup-of and --fixup-marker go together, and --fixup-dep with '
-        'them.',
+        '--fixup-of and --fixup-marker go together, and --fixup-dep and '
+        '--fixup-note with them.',
       );
+    }
+    for (final FixupDep dep in fixupDeps) {
+      sharedOutlines[dep.outline] = dep.sharedOutline;
     }
     if (fixupOf != null && (entry || envRecord != null)) {
       throw const FormatException(
@@ -464,12 +493,14 @@ class Request {
     return norm.substring(0, slashAfterRoot);
   }
 
-  /// Reads `--input-kmod` and `-D` define entries from a `--closure-file` at
-  /// [path] into [inputModules] and [defines], skipping `--record` entries
-  /// (already read by `materializePackageConfig`) and blank lines.
+  /// Reads `--input-kmod`, `--shared-outline` and `-D` define entries from a
+  /// `--closure-file` at [path] into [inputModules], [sharedOutlines] and
+  /// [defines], skipping `--record` entries (already read by
+  /// `materializePackageConfig`) and blank lines.
   static void _readClosureFile(
     String path,
     List<String> inputModules,
+    Map<String, String> sharedOutlines,
     Map<String, String> defines,
   ) {
     final List<String> lines = File(path).readAsLinesSync();
@@ -482,6 +513,11 @@ class Request {
             throw FormatException('$path: --input-kmod needs a value.');
           }
           inputModules.add(lines[++i]);
+        case '--shared-outline':
+          if (i + 2 >= lines.length) {
+            throw FormatException('$path: --shared-outline needs two values.');
+          }
+          sharedOutlines[lines[++i]] = lines[++i];
         case '--record':
           if (i + 1 >= lines.length) {
             throw FormatException('$path: --record needs a value.');
@@ -622,10 +658,26 @@ class Request {
   /// environment (`--fixup-of <kmod> <outline> <excluded> <unused-inputs list>
   /// <env record> <library digests or ''>`): the request is the module's
   /// compile in the flavour, which runs only when the flavour changes what
-  /// the module compiles to; otherwise the shared outputs are copied. The
-  /// marker (`--fixup-marker`) says which happened.
+  /// the module compiles to; otherwise the shared outputs are copied, or noted
+  /// ([fixupNote]). The marker (`--fixup-marker`) says which happened.
   FixupOf? fixupOf;
   String? fixupMarker;
+
+  /// Whether a fix-up writes a note in place of outputs that are the shared
+  /// ones (`--fixup-note`, see `lib/same_note.dart`).
+  bool fixupNote = false;
+
+  /// Why the fix-up compiles the module, once it knows that it does.
+  String? fixupWhy;
+
+  /// The shared outline of each dependency module that a flavour fixed up, by
+  /// its outline in the flavour, which may be a note (`--shared-outline
+  /// <outline> <shared outline>`; in a fix-up, `--fixup-dep` says the same).
+  final Map<String, String> sharedOutlines = {};
+
+  /// The outline in the flavour that each shared one of [inputModules] stands
+  /// for, once the compile knows which of them are notes.
+  Map<String, String>? noted;
 
   /// Each dependency module of a fix-up (`--fixup-dep <outline> <marker>
   /// <shared outline>`).
@@ -1575,12 +1627,18 @@ class Compiler {
       // request lists its inputs under the paths they have outside of it.
       if (digests.isNotEmpty && !path.startsWith('bazel-out/cfg/')) {
         // What lies there is of another build, if anything does.
+        if (digests.containsKey('$dir/$sameNoteName')) throw unnamedShared(dir);
         throw FormatException(
           '--input-kmod: $path is no input of the request.',
         );
       }
       final file = File(path);
-      if (!file.existsSync()) return (index: null, key: '');
+      if (!file.existsSync()) {
+        if (File('$dir/$sameNoteName').existsSync()) {
+          throw unnamedShared(dir);
+        }
+        return (index: null, key: '');
+      }
       final String text = file.readAsStringSync();
       return (index: jsonDecode(text) as Map<String, dynamic>, key: text);
     }
@@ -1598,6 +1656,142 @@ class Compiler {
       _named.late.add(path);
     }
     return (index: index, key: key);
+  }
+
+  /// The length and checksum of each file that a note was written of or
+  /// compared with, by the digest Bazel gives for it, least recently used
+  /// first.
+  final ModuleLru<NotedFile> _notedFiles = ModuleLru(4 << 20);
+
+  /// What is at [path], null when the request has no such input.
+  NotedFile? _notedFileAt(String path, Map<String, Uint8List> digests) {
+    final Uint8List? digest = digests[path];
+    final file = File(longPath(path));
+    if (digest == null) {
+      // As in [_readIndex].
+      if (digests.isNotEmpty && !path.startsWith('bazel-out/cfg/') ||
+          !file.existsSync()) {
+        return null;
+      }
+      return notedFileOf(file.readAsBytesSync());
+    }
+    final key = String.fromCharCodes(digest);
+    final LruEntry<NotedFile>? kept = _notedFiles.take(key);
+    if (kept != null) {
+      _notedFiles.put(key, kept.value, kept.bytes);
+      return kept.value;
+    }
+    if (!file.existsSync()) return null;
+    final Uint8List bytes = file.readAsBytesSync();
+    final NotedFile found = notedFileOf(bytes);
+    if (isTimely(path, _named.arrival) || hasDigest(bytes, digest)) {
+      _notedFiles.put(key, found, 256);
+    } else {
+      _named.late.add(path);
+    }
+    return found;
+  }
+
+  /// Writes a note of [shared] to the output directory [dir], and nothing
+  /// else.
+  void _writeNote(String shared, String dir, Map<String, Uint8List> digests) {
+    _clear(dir);
+    Directory(longPath(dir)).createSync(recursive: true);
+    File(longPath('$dir/$sameNoteName')).writeAsStringSync(
+      sameNoteText({
+        for (final String name in digestFiles(shared))
+          name:
+              _notedFileAt('$shared/$name', digests) ??
+              (throw FormatException(
+                '--fixup-of: $shared/$name is no input of the request.',
+              )),
+      }),
+    );
+  }
+
+  /// Empties the directory [dir], if it is there.
+  static void _clear(String dir) {
+    final directory = Directory(longPath(dir));
+    if (!directory.existsSync()) return;
+    // `FileSystemEntity` is the front end's here.
+    directory.listSync().forEach(
+      (entity) => entity.deleteSync(recursive: true),
+    );
+  }
+
+  /// Writes the outputs of the fix-up [r], which are the shared ones, as notes.
+  /// The list of what was left out is one small file, and a copy.
+  void _writeNotes(Request r, Map<String, Uint8List> digests) {
+    final FixupOf of = r.fixupOf!;
+    _writeNote(of.kmod, r.output!, digests);
+    if (r.outline case final String outline) {
+      _writeNote(of.outline, outline, digests);
+    }
+    if (r.excluded case final String excluded) {
+      copyFileReplacing(of.excluded, excluded);
+    }
+    if (r.libraryDigests case final String root) {
+      _writeNote(
+        of.digests ??
+            (throw const FormatException(
+              '--output-library-digests needs the shared digests in '
+              '--fixup-of.',
+            )),
+        root,
+        digests,
+      );
+    }
+  }
+
+  /// The directory to read in place of [dir]: [shared] when [dir] holds a note,
+  /// whose files are compared with it, and [dir] itself otherwise.
+  String _readAt(String dir, String? shared, Map<String, Uint8List> digests) {
+    if (shared == null) return dir;
+    final note = '$dir/$sameNoteName';
+    // What the request names of it tells, where the request names files.
+    if (digests.isNotEmpty && !dir.startsWith('bazel-out/cfg/')
+        ? !digests.containsKey(note)
+        : !File(longPath(note)).existsSync()) {
+      return dir;
+    }
+    final directory = SharedDirectory(
+      dir,
+      shared,
+      utf8.decode(File(longPath(note)).readAsBytesSync(), allowMalformed: true),
+    );
+    for (final String name in directory.files.keys) {
+      directory.check(name, _notedFileAt('$shared/$name', digests));
+    }
+    return shared;
+  }
+
+  /// Puts the shared outline, and its library digests, in the place of those of
+  /// each dependency module of [r] that are notes, for this request. What is
+  /// compiled and kept is then under the names and digests of the files that
+  /// are read.
+  void _readShared(Request r, Map<String, Uint8List> digests) {
+    if (r.noted != null) return;
+    final Map<String, String> noted = r.noted = {};
+    if (r.sharedOutlines.isEmpty) return;
+    for (final (int i, String dir) in r.inputModules.indexed.toList()) {
+      final String at = _readAt(dir, r.sharedOutlines[dir], digests);
+      if (at != dir) noted[r.inputModules[i] = at] = dir;
+    }
+    final Map<String, String> libraryDigests = Map.of(r.inputLibraryDigests);
+    r.inputLibraryDigests.clear();
+    libraryDigests.forEach((dir, root) {
+      final String? shared = r.sharedOutlines[dir];
+      final String? sharedRoot = r.fixupDepDigests[dir];
+      final bool isNoted = noted[shared] == dir;
+      // Only a fix-up names the shared digests, and only it is given a note of
+      // them.
+      if (isNoted && sharedRoot == null) throw unnamedShared(root);
+      r.inputLibraryDigests[isNoted ? shared! : dir] = _readAt(
+        root,
+        sharedRoot,
+        digests,
+      );
+    });
   }
 
   /// Compiles the module [rawArgs] describe. Returns the exit code, with the
@@ -2077,8 +2271,9 @@ class Compiler {
   /// One compile of [request], its diagnostics and the front end's prints in
   /// [log].
   ///
-  /// A fix-up (`--fixup-of`) copies the shared module when the flavour
-  /// compiles it to the same bytes, and compiles it otherwise. With the key
+  /// A fix-up (`--fixup-of`) copies the shared module, or notes that it is the
+  /// same (`--fixup-note`), when the flavour compiles it to the same bytes, and
+  /// compiles it otherwise. With the key
   /// [prebuilt], the module is taken from a pack that has it, or goes into
   /// the pack the request fills.
   Future<int> _attempt(
@@ -2110,7 +2305,8 @@ class Compiler {
       }
     }
     if (request.fixupOf case final FixupOf of) {
-      final String? reason = fixupReason(
+      // A second attempt reads what the first put in place of the notes.
+      final String? reason = request.fixupWhy ??= fixupReason(
         of,
         request.fixupDeps,
         request.fixupDepDigests,
@@ -2122,20 +2318,33 @@ class Compiler {
       );
       _timing?.fact('fixup', reason == null ? fixupCopied : fixupCompiled);
       if (reason == null) {
-        copyShared(
-          of,
-          kmod: request.output!,
-          outline: request.outline,
-          excluded: request.excluded,
-          digests: request.libraryDigests,
-        );
+        if (request.fixupNote) {
+          _writeNotes(request, digests);
+        } else {
+          copyShared(
+            of,
+            kmod: request.output!,
+            outline: request.outline,
+            excluded: request.excluded,
+            digests: request.libraryDigests,
+          );
+        }
         // Every input decided the copy.
         _writeUnused(request, const []);
         File(request.fixupMarker!).writeAsStringSync('$fixupCopied\n');
         return 0;
       }
       _timing?.reason(reason);
+      if (request.fixupNote) {
+        // Bazel empties them. A first attempt may have left a note.
+        <String?>[
+          request.output,
+          request.outline,
+          request.libraryDigests,
+        ].nonNulls.forEach(_clear);
+      }
     }
+    _readShared(request, digests);
     final first = StringBuffer();
     int code;
     try {
@@ -2178,6 +2387,7 @@ class Compiler {
           excluded: request.excluded,
           digests: request.libraryDigests,
         );
+        if (same && request.fixupNote) _writeNotes(request, digests);
         File(path).writeAsStringSync(
           fixupMarkerText(request.fixupOf!, same: same, exports: _exports),
         );
@@ -2397,6 +2607,8 @@ class Compiler {
     // an entry compiles from source when it reaches them.
     final outlineOf = <String, Uri>{};
     final outlinePaths = <String>[];
+    // What the flavour calls an outline that is read where the shared one is.
+    final flavourPaths = <String, String>{};
     final stagedOf = <String, List<Uri>>{};
     final stagedRoots = <Uri>[];
     // Each source a dependency module left out, by its key: the module's
@@ -2435,6 +2647,12 @@ class Compiler {
         final String path = '$dir/$name';
         _asked?.add(path);
         if (!outlineOf.containsKey(dir)) outlinePaths.add(path);
+        if (r.noted case final noted? when noted.isNotEmpty) {
+          final String carrier = depModules.carrier[dir]!;
+          if (noted[carrier] case final String flavour) {
+            flavourPaths[path] = '$flavour${path.substring(carrier.length)}';
+          }
+        }
         final Uri uri = outlineOf[dir] = _fileUri(path, base);
         declared.add(uri);
         // A carried module is named by its digest: no file to hash.
@@ -2458,8 +2676,15 @@ class Compiler {
         declared.addAll(stagedOf[dir]!);
       }
     }
-    // The output must not depend on the order the build names the inputs in.
-    outlinePaths.sort();
+    // The output must not depend on the order the build names the inputs in,
+    // nor on which of them are notes.
+    if (flavourPaths.isEmpty) {
+      outlinePaths.sort();
+    } else {
+      outlinePaths.sort(
+        (a, b) => (flavourPaths[a] ?? a).compareTo(flavourPaths[b] ?? b),
+      );
+    }
     final List<Uri> outlines = [
       for (final String path in outlinePaths) _fileUri(path, base),
     ];
@@ -4650,10 +4875,27 @@ class Compiler {
 
   /// Writes the unused-inputs list: Bazel does not rerun the action when
   /// only files it names change.
+  ///
+  /// Of a dependency module that a flavour fixed up, the flavour's outline and
+  /// the shared one are inputs. A shared one that was read goes with the note
+  /// that led to it. One that was not read is never used: only another outline
+  /// of the flavour's would lead to it.
   void _writeUnused(Request r, List<String> lines) {
-    if (r.unusedInputs case final String path) {
-      File(path).writeAsStringSync(lines.map((l) => '$l\n').join());
-    }
+    final String? path = r.unusedInputs;
+    if (path == null) return;
+    final Set<String> unused = r.sharedOutlines.isEmpty ? const {} : {...lines};
+    File(path).writeAsStringSync(
+      [
+        ...lines,
+        for (final MapEntry(key: dir, value: shared)
+            in r.sharedOutlines.entries)
+          if (r.noted?[shared] != dir) ...[
+            // A fix-up takes them for its comparison.
+            if (r.fixupOf == null) shared,
+          ] else if (unused.contains(shared))
+            dir,
+      ].map((l) => '$l\n').join(),
+    );
   }
 
   /// Whether a dependency module has, or may come to have, a source this

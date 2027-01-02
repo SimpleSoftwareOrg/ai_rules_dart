@@ -82,28 +82,3 @@ bool _same(Uint8List a, Uint8List b) {
   }
   return a.length == b.length;
 }
-
-/// A multiplicative checksum of [bytes], to tell apart what one file held at
-/// two times. It is no cryptographic hash: it guards against chance, not
-/// against somebody who looks for two texts with one checksum. What names a
-/// file is its SHA-256.
-int checksumOf(Uint8List bytes) {
-  final data = ByteData.sublistView(bytes);
-  final int words = bytes.length & ~7;
-  var sum = 0;
-  for (var i = 0; i < words; i += 8) {
-    sum = (sum ^ data.getUint64(i, Endian.host)) * _factor;
-    sum ^= sum >>> 32;
-  }
-  for (var i = words; i < bytes.length; i++) {
-    sum = (sum ^ bytes[i]) * _factor;
-    sum ^= sum >>> 32;
-  }
-  // The length last: added first, a change of the first byte could make up for
-  // it, and zeros at the end would go unseen.
-  sum = (sum ^ bytes.length) * _factor;
-  return sum ^ sum >>> 32;
-}
-
-/// Any large odd number will do.
-const int _factor = 0x1e3779b9 << 32 | 0x7f4a7c15;

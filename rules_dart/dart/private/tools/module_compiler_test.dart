@@ -18,6 +18,7 @@ import 'package:test/test.dart';
 
 import 'kernel_link.dart' show KernelLinkCache, linkOne;
 import 'lib/kernel_text.dart';
+import 'lib/same_note.dart' show sameNoteName;
 import 'lib/worker_protocol.dart' show sha256Of;
 import 'module_edit_series.dart';
 import 'module_flavour_series.dart';
@@ -12017,11 +12018,562 @@ const two = size + 1;
     });
   });
 
+  group("a flavour's fix-up that writes notes", () {
+    // `reader` reads the environment, and `user` folds it and a constant of
+    // `plain`, which reads nothing. `bystander` uses a library of `reader` that
+    // reads nothing. So `user` is compiled against a module that is a note and
+    // one that is not, and `plain` comes before `reader`, where the shared
+    // outline of `plain` comes after the flavour's of `reader`.
+    const modules = {
+      'plain': <String>[],
+      'reader': <String>[],
+      'user': ['plain', 'reader'],
+      'bystander': ['reader'],
+    };
+
+    setUp(() {
+      _write('plain/lib/plain.dart', "const String plain = 'plain';\n");
+      _write('reader/lib/reader.dart', """
+const String api = String.fromEnvironment('API', defaultValue: 'none');
+const String flavor = String.fromEnvironment('FLUTTER_APP_FLAVOR');
+""");
+      _write('reader/lib/tools.dart', 'int twice(int x) => x * 2;\n');
+      _write('user/lib/user.dart', r"""
+import 'package:plain/plain.dart';
+import 'package:reader/reader.dart';
+
+const String banner = '$plain api=$api flavor=$flavor';
+""");
+      _write('bystander/lib/bystander.dart', """
+import 'package:reader/tools.dart';
+
+int four() => twice(2);
+""");
+      _write('app/main.dart', r"""
+import 'package:bystander/bystander.dart';
+import 'package:plain/plain.dart';
+import 'package:user/user.dart';
+
+const String shown = '$plain, $banner';
+
+void main() => print('$shown ${four()}');
+""");
+    });
+
+    List<String> request(String name, String out, {bool web = false}) {
+      final List<String> args = _digestArgs(
+        name,
+        deps: modules[name]!,
+        digestDeps: modules[name]!,
+        out: out,
+      );
+      return web ? _forWeb(args) : args;
+    }
+
+    void share({bool web = false}) {
+      for (final String name in modules.keys) {
+        _compile([
+          ...request(name, 'shared', web: web),
+          '--output-env-record',
+          'shared/$name.env',
+        ]);
+      }
+    }
+
+    /// The fix-up of [name] for [defines] into [out].
+    List<String> fixUpArgs(
+      String name,
+      String out,
+      List<String> defines, {
+      bool note = true,
+      bool web = false,
+    }) => [
+      ...request(name, out, web: web),
+      ...defines,
+      '--fixup-of',
+      for (final output in const [
+        'kmod',
+        'koutline',
+        'excluded',
+        'unused',
+        'env',
+        'klib',
+      ])
+        'shared/$name.$output',
+      '--fixup-marker',
+      '$out/$name.fixup',
+      if (note) '--fixup-note',
+      for (final String dep in modules[name]!) ...[
+        '--fixup-dep',
+        '$out/$dep.koutline',
+        '$out/$dep.fixup',
+        'shared/$dep.koutline',
+        '--fixup-dep-digests',
+        '$out/$dep.koutline',
+        'shared/$dep.klib',
+      ],
+    ];
+
+    /// Fixes each module up for [defines] into `flavour`, with notes, and
+    /// into `copies`, without, and returns the marker of each.
+    Map<String, String> fixUp(List<String> defines, {bool web = false}) => {
+      for (final String name in modules.keys)
+        name: () {
+          _compile(fixUpArgs(name, 'flavour', defines, web: web));
+          _compile(fixUpArgs(name, 'copies', defines, note: false, web: web));
+          expect(
+            _text('flavour/$name.fixup'),
+            _text('copies/$name.fixup'),
+            reason: name,
+          );
+          return _text('flavour/$name.fixup').split('\n').first;
+        }(),
+    };
+
+    /// The pairs of a flavour's outline and the shared one.
+    List<String> sharedOutlines([Iterable<String>? names]) => [
+      for (final String name in names ?? modules.keys) ...[
+        '--shared-outline',
+        'flavour/$name.koutline',
+        'shared/$name.koutline',
+      ],
+    ];
+
+    List<String> entry(String out, List<String> defines) => [
+      ..._entryArgs('app/main.dart', deps: modules.keys.toList(), out: out),
+      ...defines,
+    ];
+
+    /// Links [out]'s program with [cache], as a request of a worker when
+    /// [digests], and returns its exit code and what it says.
+    ({int code, String log}) link(
+      String out, {
+      KernelLinkCache? cache,
+      bool notes = false,
+      bool digests = false,
+      Map<String, String> shared = const {},
+    }) {
+      final sink = StringBuffer();
+      final int code = linkOne(
+        [
+          '${_ws.path}/$out.dill',
+          '${_ws.path}/$out/entry.kmod',
+          for (final String name in modules.keys) '${_ws.path}/$out/$name.kmod',
+          if (notes)
+            for (final String name in modules.keys) ...[
+              '--shared-module',
+              '${_ws.path}/$out/$name.kmod',
+              '${_ws.path}/shared/${shared[name] ?? name}.kmod',
+            ],
+        ],
+        cache: cache ?? KernelLinkCache(),
+        inputs: digests
+            ? {
+                for (final MapEntry(:key, :value) in _sent([
+                  out,
+                  'shared',
+                ]).entries)
+                  '${_ws.path}/$key': value,
+              }
+            : null,
+        errSink: sink,
+      );
+      return (code: code, log: '$sink');
+    }
+
+    /// Whether [dir] is a note and nothing else.
+    bool isNote(String dir) => '${_tree(dir).keys}' == '($sameNoteName)';
+
+    for (final (String app, List<String> defines, Set<String> again) in const [
+      ('without defines', <String>[], <String>{}),
+      (
+        'with a define that one package reads',
+        ['-DAPI=qa'],
+        {'reader', 'user'},
+      ),
+      ('with a flavor', ['-DFLUTTER_APP_FLAVOR=dev'], {'reader', 'user'}),
+    ]) {
+      test('a program linked through them is byte for byte the one linked '
+          'from copies, for an app $app', () {
+        share();
+        final Map<String, String> markers = fixUp(defines);
+        expect({
+          for (final MapEntry(:key, :value) in markers.entries)
+            if (value == 'compiled') key,
+        }, again);
+        for (final String name in modules.keys) {
+          for (final tree in ['kmod', 'koutline', 'klib']) {
+            expect(
+              isNote('flavour/$name.$tree'),
+              !again.contains(name),
+              reason: '$name.$tree',
+            );
+            expect(isNote('copies/$name.$tree'), isFalse);
+            expect(
+              _sameTree(
+                isNote('flavour/$name.$tree')
+                    ? 'shared/$name.$tree'
+                    : 'flavour/$name.$tree',
+                'copies/$name.$tree',
+              ),
+              isTrue,
+              reason: '$name.$tree',
+            );
+          }
+          expect(
+            _text('flavour/$name.excluded'),
+            _text('copies/$name.excluded'),
+          );
+        }
+
+        _compile(entry('copies', defines));
+        _compile([...entry('flavour', defines), ...sharedOutlines()]);
+        expect(_sameTree('flavour/entry.kmod', 'copies/entry.kmod'), isTrue);
+        expect(link('copies'), (code: 0, log: ''));
+        final List<int> copies = _read('copies.dill');
+        final cache = KernelLinkCache();
+        for (final digests in [false, true, true]) {
+          expect(link('flavour', cache: cache, notes: true, digests: digests), (
+            code: 0,
+            log: '',
+          ));
+          expect(_sameBytes(_read('flavour.dill'), copies), isTrue);
+        }
+      });
+    }
+
+    test('does the same for web modules', () {
+      share(web: true);
+      expect(fixUp(['-DAPI=qa'], web: true), {
+        'plain': 'copied',
+        'reader': 'compiled',
+        'user': 'compiled',
+        'bystander': 'copied',
+      });
+      for (final String name in modules.keys) {
+        final bool copied = const {'plain', 'bystander'}.contains(name);
+        for (final tree in ['kmod', 'koutline', 'klib']) {
+          expect(isNote('flavour/$name.$tree'), copied, reason: '$name.$tree');
+          expect(
+            _sameTree(
+              copied ? 'shared/$name.$tree' : 'flavour/$name.$tree',
+              'copies/$name.$tree',
+            ),
+            isTrue,
+            reason: '$name.$tree',
+          );
+        }
+      }
+    });
+
+    test('a module compiled again to the shared bytes is a note, and what an '
+        'action before left in its place is gone', () {
+      share();
+      expect(fixUp(['-DAPI=qa'])['reader'], 'compiled');
+      expect(isNote('flavour/reader.kmod'), isFalse);
+      // `API`'s default: `reader` reads it, and compiles to the same.
+      expect(fixUp(['-DAPI=none'])['reader'], 'compiled-same');
+      for (final tree in ['kmod', 'koutline', 'klib']) {
+        expect(isNote('flavour/reader.$tree'), isTrue, reason: tree);
+      }
+      fixUp(['-DAPI=qa']);
+      for (final tree in ['kmod', 'koutline', 'klib']) {
+        expect(
+          _sameTree('flavour/reader.$tree', 'copies/reader.$tree'),
+          isTrue,
+          reason: tree,
+        );
+      }
+    });
+
+    test('an edit that leaves the outline leaves its note', () {
+      share();
+      fixUp([]);
+      final Map<String, String> before = {
+        for (final tree in ['kmod', 'koutline'])
+          tree: _text('flavour/bystander.$tree/$sameNoteName'),
+      };
+      _edit('bystander/lib/bystander.dart', 'twice(2)', 'twice(3)');
+      share();
+      fixUp([]);
+      expect(
+        _text('flavour/bystander.koutline/$sameNoteName'),
+        before['koutline'],
+      );
+      expect(
+        _text('flavour/bystander.kmod/$sameNoteName'),
+        isNot(before['kmod']),
+      );
+    });
+
+    test('the unused inputs name the shared outline with its note, and one '
+        'that no note led to', () {
+      share();
+      fixUp(['-DAPI=qa']);
+      _write('app/main.dart', r"""
+import 'package:plain/plain.dart';
+import 'package:user/user.dart';
+
+void main() => print('$plain $banner');
+""");
+      _compile([
+        ...entry('flavour', ['-DAPI=qa']),
+        ...sharedOutlines(),
+      ]);
+      final Set<String> unused = _unused('entry', out: 'flavour');
+      for (final (String name, :bool flavour, :bool shared) in const [
+        // Read through its note.
+        ('plain', flavour: false, shared: false),
+        // Its own outline, compiled again.
+        ('user', flavour: false, shared: true),
+        // Not imported, and a note.
+        ('bystander', flavour: true, shared: true),
+      ]) {
+        expect(
+          unused.contains('flavour/$name.koutline'),
+          flavour,
+          reason: name,
+        );
+        expect(unused.contains('shared/$name.koutline'), shared, reason: name);
+      }
+    });
+
+    test('a closure file names the shared outlines, whole or below a root', () {
+      share();
+      fixUp(['-DAPI=qa']);
+      _compile(entry('copies', ['-DAPI=qa']));
+      final List<String> args = entry('flavour', ['-DAPI=qa']);
+      final inline = <String>[];
+      for (var i = 0; i < args.length; i++) {
+        if (args[i] == '--input-kmod') {
+          i++;
+        } else {
+          inline.add(args[i]);
+        }
+      }
+      String closure(String Function(String path) named) => [
+        for (final String name in modules.keys) ...[
+          '--input-kmod',
+          named('flavour/$name.koutline'),
+        ],
+        for (final String name in modules.keys) ...[
+          '--shared-outline',
+          named('flavour/$name.koutline'),
+          named('shared/$name.koutline'),
+        ],
+      ].map((line) => '$line\n').join();
+      _write('flavour/entry.closure', closure((path) => path));
+      _compile([...inline, '--closure-file', 'flavour/entry.closure']);
+      expect(_sameTree('flavour/entry.kmod', 'copies/entry.kmod'), isTrue);
+
+      // As in a sandbox with mapped paths: the closure names no output folder.
+      const root = 'bazel-out/cfg/bin';
+      for (final dir in ['flavour', 'shared']) {
+        for (final MapEntry(key: file, value: bytes) in _tree(dir).entries) {
+          File('${_ws.path}/$root/$dir/$file')
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(bytes);
+        }
+      }
+      _write('$root/entry.closure', closure((path) => '=|bin|$path'));
+      _compile([
+        ...inline,
+        '--closure-file',
+        '$root/entry.closure',
+        '--closure-root',
+        root,
+      ]);
+      expect(_sameTree('flavour/entry.kmod', 'copies/entry.kmod'), isTrue);
+    });
+
+    test('a request without the arguments writes and reads none', () {
+      share();
+      _compile(fixUpArgs('plain', 'flavour', [], note: false));
+      for (final tree in ['kmod', 'koutline', 'klib']) {
+        expect(
+          _sameTree('flavour/plain.$tree', 'shared/plain.$tree'),
+          isTrue,
+          reason: tree,
+        );
+      }
+      final ProcessResult result = _run([
+        ...request('plain', 'flavour'),
+        '--fixup-note',
+      ]);
+      expect(result.exitCode, 64);
+      expect('${result.stderr}', contains('--fixup-note'));
+    });
+
+    group('where the shared module is not the one it means, names both and '
+        'writes nothing:', () {
+      const defines = ['-DAPI=qa'];
+
+      /// Each damage, by its name: what it does to the shared directory
+      /// [shared] or to the [note], given the files in [shared].
+      final faults = <String, void Function(String shared, String note)>{
+        'it is missing': (shared, note) =>
+            Directory('${_ws.path}/$shared').deleteSync(recursive: true),
+        'a file of it is missing': (shared, note) => File(
+          '${_ws.path}/$shared/${_tree(shared).keys.firstWhere((f) => f != 'index.json')}',
+        ).deleteSync(),
+        'a byte of it is another': (shared, note) {
+          final String file = _tree(shared).keys
+              .firstWhere((f) => f != 'index.json');
+          final List<int> bytes = [..._read('$shared/$file')];
+          bytes[bytes.length ~/ 2] ^= 1;
+          File('${_ws.path}/$shared/$file').writeAsBytesSync(bytes);
+        },
+        'its index is cut short': (shared, note) => _write(
+          '$shared/index.json',
+          _text('$shared/index.json').trimRight(),
+        ),
+        'another compiler wrote it': (shared, note) {
+          // Another SDK's kernels have another number in their header.
+          for (final MapEntry(key: file, value: bytes) in _tree(
+            shared,
+          ).entries) {
+            if (!file.endsWith('.dill')) continue;
+            File('${_ws.path}/$shared/$file')
+                .writeAsBytesSync([...bytes]..[7] ^= 1);
+          }
+        },
+        'the note is cut short': (shared, note) => _write(
+          '$note/$sameNoteName',
+          _text('$note/$sameNoteName').substring(0, 20),
+        ),
+        'the note is of another version': (shared, note) =>
+            _edit('$note/$sameNoteName', '"version":1', '"version":2'),
+      };
+
+      for (final MapEntry(key: fault, value: damage) in faults.entries) {
+        test('$fault, in a compile', () async {
+          share();
+          fixUp(defines);
+          damage('shared/plain.koutline', 'flavour/plain.koutline');
+          final tops = ['flavour', 'shared', 'app', 'user'];
+          final _Worker worker = await _Worker.start();
+          for (final List<String> args in [
+            [...entry('flavour', defines), ...sharedOutlines()],
+            fixUpArgs('user', 'flavour', defines),
+          ]) {
+            final ProcessResult alone = _run(args);
+            final ({int exitCode, String output}) asked = await worker.request(
+              args,
+              inputs: _sent(tops),
+            );
+            for (final (int code, String log) in [
+              (alone.exitCode, '${alone.stderr}'),
+              (asked.exitCode, asked.output),
+            ]) {
+              expect(code, isNot(0), reason: log);
+              expect(log, contains('flavour/plain.koutline/$sameNoteName'));
+              expect(log, contains('shared/plain.koutline'));
+            }
+          }
+          expect(
+            Directory('${_ws.path}/flavour/entry.kmod').existsSync(),
+            isFalse,
+          );
+          await worker.close();
+        });
+
+        test('$fault, in a link', () {
+          share();
+          fixUp(defines);
+          _compile([...entry('flavour', defines), ...sharedOutlines()]);
+          // A worker that linked the program has all of it in memory.
+          final cache = KernelLinkCache();
+          expect(link('flavour', cache: cache, notes: true, digests: true), (
+            code: 0,
+            log: '',
+          ));
+          File('${_ws.path}/flavour.dill').deleteSync();
+          damage('shared/plain.kmod', 'flavour/plain.kmod');
+          for (final (KernelLinkCache? cache, bool digests) in [
+            (null, false),
+            (null, true),
+            (cache, true),
+          ]) {
+            final ({int code, String log}) linked = link(
+              'flavour',
+              cache: cache,
+              notes: true,
+              digests: digests,
+            );
+            expect(linked.code, 1);
+            expect(linked.log, contains('flavour/plain.kmod/$sameNoteName'));
+            expect(linked.log, contains('shared/plain.kmod'));
+            final program = File('${_ws.path}/flavour.dill');
+            expect(program.existsSync() ? program.lengthSync() : 0, 0);
+          }
+        });
+      }
+
+      test('it is of another module', () {
+        share();
+        fixUp(defines);
+        final ProcessResult compiled = _run([
+          ...entry('flavour', defines),
+          ...sharedOutlines(['user', 'reader', 'bystander']),
+          '--shared-outline',
+          'flavour/plain.koutline',
+          'shared/bystander.koutline',
+        ]);
+        expect(compiled.exitCode, isNot(0));
+        expect('${compiled.stderr}', contains('shared/bystander.koutline'));
+        expect(
+          '${compiled.stderr}',
+          contains('flavour/plain.koutline/$sameNoteName'),
+        );
+
+        _compile([...entry('flavour', defines), ...sharedOutlines()]);
+        final ({int code, String log}) linked = link(
+          'flavour',
+          notes: true,
+          shared: {'plain': 'bystander'},
+        );
+        expect(linked.code, 1);
+        expect(linked.log, contains('flavour/plain.kmod/$sameNoteName'));
+        expect(linked.log, contains('shared/bystander.kmod'));
+      });
+
+      test('the request does not name it', () async {
+        share();
+        fixUp(defines);
+        final List<String> args = entry('flavour', defines);
+        final ProcessResult alone = _run(args);
+        final _Worker worker = await _Worker.start();
+        final ({int exitCode, String output}) asked = await worker.request(
+          args,
+          inputs: _sent(['flavour', 'app']),
+        );
+        await worker.close();
+        for (final (int code, String log) in [
+          (alone.exitCode, '${alone.stderr}'),
+          (asked.exitCode, asked.output),
+        ]) {
+          expect(code, isNot(0), reason: log);
+          expect(log, contains('flavour/plain.koutline/$sameNoteName'));
+          expect(log, contains('does not name the shared one'));
+        }
+
+        _compile([...args, ...sharedOutlines()]);
+        final ({int code, String log}) linked = link('flavour');
+        expect(linked.code, 1);
+        expect(linked.log, contains('flavour/plain.kmod/$sameNoteName'));
+        expect(linked.log, contains('does not name the shared one'));
+      });
+    });
+  });
+
   group("a flavour's fix-up in random programs", () {
     // Two flavours over one shared compile. Outputs stay between the edits,
     // and an action runs again only when Bazel would run it: when an input
     // changed that its unused-inputs list does not name. Each module then has
-    // to be what a compile without sharing writes.
+    // to be what a compile without sharing writes. Each flavour is built twice,
+    // once with copies and once with notes, which then name the shared module
+    // that has to be it; and the program that links from the notes has to be
+    // the one that links from the modules compiled without sharing.
     const flavours = {
       'one': ['-DA=5'],
       'two': ['-DA=1', '-DB=7'],
@@ -12079,11 +12631,19 @@ const two = size + 1;
               ]
             : const [];
 
+        // The links of a worker that lives as long.
+        final links = KernelLinkCache();
+
+        /// The directory that holds what [dir] is, which may be a note.
+        String real(String dir, String shared) =>
+            File('${_ws.path}/$dir/$sameNoteName').existsSync() ? shared : dir;
+
         Future<void> run(
           String name,
           List<String> args,
           Iterable<String> inputs, {
           String? unused,
+          bool named = false,
         }) async {
           final Map<String, String> now = {
             for (final input in inputs) input: digestOf(input),
@@ -12095,6 +12655,7 @@ const two = size + 1;
           }
           final ({int exitCode, String output}) result = await worker.request(
             args,
+            inputs: named ? _sent(inputs.toList()) : const {},
           );
           expect(result.exitCode, 0, reason: '$name $log: ${result.output}');
           final Set<String> without = unused == null
@@ -12149,14 +12710,19 @@ const two = size + 1;
               unused: 'shared/$name.unused',
             );
           }
-          for (final flavour in built) {
+          for (final (String defined, :bool notes) in [
+            for (final flavour in built)
+              for (final notes in [false, true]) (flavour, notes: notes),
+          ]) {
+            final flavour = notes ? '$defined-notes' : defined;
             for (final (int i, String name) in names.indexed) {
               final List<String> deps = names.sublist(0, i);
               await run(
                 '$flavour $name',
                 [
                   ...request(name, deps, flavour),
-                  ...flavours[flavour]!,
+                  ...flavours[defined]!,
+                  if (notes) '--fixup-note',
                   '--fixup-of',
                   for (final String output in const [
                     'kmod',
@@ -12196,24 +12762,38 @@ const two = size + 1;
                   for (final String dep in deps) ...[
                     '$flavour/$dep.koutline',
                     '$flavour/$dep.fixup',
+                    if (notes) 'shared/$dep.koutline',
                     ...digestsOf('shared', dep),
                     ...digestsOf(flavour, dep),
                   ],
                 ],
+                named: notes,
               );
               final String marker = _text('$flavour/$name.fixup');
               markers.add(marker.split('\n').first);
-              _compile([
-                ...request(name, deps, 'direct'),
-                ...flavours[flavour]!,
-              ]);
+              if (!notes) {
+                _compile([
+                  ...request(name, deps, 'direct'),
+                  ...flavours[defined]!,
+                ]);
+              }
+              expect(
+                _tree('$flavour/$name.kmod').keys.contains(sameNoteName),
+                notes &&
+                    marker != 'compiled' &&
+                    !marker.startsWith('compiled\n'),
+                reason: '$flavour/$name $marker',
+              );
               for (final tree in [
                 'kmod',
                 'koutline',
                 if (digests.contains(name)) 'klib',
               ]) {
                 expect(
-                  _sameTree('$flavour/$name.$tree', 'direct/$name.$tree'),
+                  _sameTree(
+                    real('$flavour/$name.$tree', 'shared/$name.$tree'),
+                    'direct/$name.$tree',
+                  ),
                   isTrue,
                   reason: 'seed $seed, $flavour/$name.$tree, $marker, $log',
                 );
@@ -12224,6 +12804,72 @@ const two = size + 1;
                 reason: 'seed $seed, $name, $log',
               );
             }
+            if (!notes) continue;
+
+            List<String> entry(String out) => [
+              ..._entryArgs('app/all.dart', deps: names, out: out),
+              ...flavours[defined]!,
+            ];
+            await run(
+              '$flavour entry',
+              [
+                ...entry(flavour),
+                for (final name in names) ...[
+                  '--shared-outline',
+                  '$flavour/$name.koutline',
+                  'shared/$name.koutline',
+                ],
+              ],
+              [
+                'app/all.dart',
+                for (final name in names) ...[
+                  '$flavour/$name.koutline',
+                  'shared/$name.koutline',
+                ],
+              ],
+              unused: '$flavour/entry.unused',
+              named: true,
+            );
+            _compile(entry('direct'));
+            expect(
+              _sameTree('$flavour/entry.kmod', 'direct/entry.kmod'),
+              isTrue,
+              reason: 'seed $seed, the entry of $flavour, $log',
+            );
+            for (final (String out, KernelLinkCache cache) in [
+              ('direct', KernelLinkCache()),
+              (flavour, links),
+            ]) {
+              final sink = StringBuffer();
+              final int code = linkOne(
+                [
+                  '${_ws.path}/$out.dill',
+                  '${_ws.path}/$out/entry.kmod',
+                  for (final name in names) '${_ws.path}/$out/$name.kmod',
+                  if (out == flavour)
+                    for (final name in names) ...[
+                      '--shared-module',
+                      '${_ws.path}/$out/$name.kmod',
+                      '${_ws.path}/shared/$name.kmod',
+                    ],
+                ],
+                cache: cache,
+                inputs: {
+                  for (final MapEntry(:key, :value) in _sent([
+                    for (final dir in [out, 'shared'])
+                      for (final name in [...names, 'entry']) '$dir/$name.kmod',
+                  ]).entries)
+                    '${_ws.path}/$key': value,
+                },
+                errSink: sink,
+              );
+              expect(code, 0, reason: 'seed $seed, $out, $log: $sink');
+            }
+            expect(
+              _sameBytes(_read('$flavour.dill'), _read('direct.dill')),
+              isTrue,
+              reason: 'seed $seed, the program of $flavour, $log',
+            );
           }
         }
 
@@ -12234,6 +12880,17 @@ const two = size + 1;
               _write('$name/lib/$file', text);
             }
           }
+          _write(
+            'app/all.dart',
+            [
+              for (final String name in series.names)
+                for (final MapEntry(key: file, value: text)
+                    in series.files(name).entries)
+                  if (!text.contains('dart:js_interop'))
+                    "import 'package:$name/$file';\n",
+              'void main() {}\n',
+            ].join(),
+          );
         }
 
         write();

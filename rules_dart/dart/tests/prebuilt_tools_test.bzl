@@ -265,6 +265,13 @@ def _toolchain_texts_true_test_impl(env, target):
     tc = target[platform_common.ToolchainInfo]
     env.expect.that_bool(tc.module_compiler_prebuilt).equals(True)
     env.expect.that_bool(tc.module_compiler_texts).equals(True)
+    env.expect.that_bool(tc.module_compiler_fixup_note).equals(False)
+
+def _toolchain_fixup_note_true_test_impl(env, target):
+    """Checks a `module_compiler` with ABI == 7 says that a fix-up can write a note, and keeps what ABI 5 has."""
+    tc = target[platform_common.ToolchainInfo]
+    env.expect.that_bool(tc.module_compiler_texts).equals(True)
+    env.expect.that_bool(tc.module_compiler_fixup_note).equals(True)
 
 def _closure_file_content(env, target, action):
     """Returns lines of `action`'s `--closure-file` `FileWrite`."""
@@ -672,6 +679,27 @@ def prebuilt_tools_test_suite(name):
         tags = ["manual"],
         version = TOOL_VERSIONS.keys()[0],
     )
+    fake_mc_prebuilt_abi7 = name + "_fake_prebuilt_module_compiler_abi7"
+    prebuilt_dart_tool(
+        name = fake_mc_prebuilt_abi7,
+        src = ":" + fake_mc_aot,
+        compile_mode = "aot-snapshot",
+        sdk_version = TOOL_VERSIONS.keys()[0],
+        abi = 7,
+        tags = ["manual"],
+    )
+    abi7_mc_tc = name + "_abi7_mc_dart_toolchain"
+    dart_toolchain(
+        name = abi7_mc_tc,
+        analyze_files = "@dart_toolchains//sdk/default:analyze_files",
+        compile_files = "@dart_toolchains//sdk/default:compile_files",
+        dart = "@dart_toolchains//sdk/default:dart",
+        module_compiler = ":" + fake_mc_prebuilt_abi7,
+        runtime_files = "@dart_toolchains//sdk/default:runtime_files",
+        sdk_root = "@dart_toolchains//sdk/default:sdk_root",
+        tags = ["manual"],
+        version = TOOL_VERSIONS.keys()[0],
+    )
     abi3_mc_exec_tc = name + "_abi3_mc_exec_toolchain"
     native.toolchain(
         name = abi3_mc_exec_tc,
@@ -729,6 +757,12 @@ def prebuilt_tools_test_suite(name):
         attr_values = {"size": "small"},
         impl = _toolchain_texts_true_test_impl,
         target = ":" + abi5_mc_tc,
+    )
+    analysis_test(
+        name = name + "_toolchain_fixup_note_true",
+        attr_values = {"size": "small"},
+        impl = _toolchain_fixup_note_true_test_impl,
+        target = ":" + abi7_mc_tc,
     )
     analysis_test(
         name = name + "_kernel_omits_closure_file_without_abi",

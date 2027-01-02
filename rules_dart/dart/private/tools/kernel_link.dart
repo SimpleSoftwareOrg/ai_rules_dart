@@ -23,6 +23,12 @@
 // `--texts <file>` (repeatable) puts the source text a module's compile wrote
 // (`--output-texts`) into the kernels after the entry's (`lib/kernel_text.dart`).
 //
+// `--shared-module <module> <shared module>` (repeatable) names, beside a module
+// that a flavour fixed up, the shared one it may be the same as. When <module>
+// holds a note that says so (`lib/same_note.dart`), the link reads <shared
+// module> in its place, compares what it takes with the note, and calls the
+// kernels what it would call those of a copy.
+//
 // The entry comes first because the VM runs the `main` of the first component that
 // has one, and a dependency's component can have a `main` of its own: a library that
 // defines `main` for its CLI, say. Linking the entry last ran that library's `main`
@@ -57,6 +63,7 @@ import 'dart:typed_data';
 // an implicit exec tool of every `dart_library`, so it takes no
 // `dart_library` dependency (that would be a cycle).
 import 'lib/kernel_text.dart';
+import 'lib/same_note.dart';
 import 'lib/worker_protocol.dart';
 import 'lib/worker_timing.dart';
 
@@ -73,6 +80,7 @@ class _Kernel {
     this.key,
     this.defines,
     this.imports, {
+    this.shared,
     this.offset,
     this.length,
   });
@@ -81,6 +89,9 @@ class _Kernel {
   final String key;
   final List<String> defines;
   final List<String> imports;
+
+  /// The shared directory the file is in, when the one of [key] has a note.
+  final String? shared;
   final int? offset;
   final int? length;
 
@@ -103,10 +114,16 @@ class _Kernel {
   }
 }
 
-/// The kernel an index entry of [dir] lists. An entry with `bundle` must
+/// The kernel an index entry of the module [dir] lists, whose files are in
+/// [root]. An entry with `bundle` must
 /// give `offset` and `length` as whole numbers: one that does not fails the
 /// link naming the kernel and its bundle.
-_Kernel _kernelOf(String dir, Map<String, dynamic> scc, {String? lastPath}) {
+_Kernel _kernelOf(
+  String dir,
+  String root,
+  Map<String, dynamic> scc, {
+  String? lastPath,
+}) {
   final key = '$dir:${scc['dill']}';
   final Object? bundle = scc['bundle'];
   int? offset;
@@ -116,7 +133,7 @@ _Kernel _kernelOf(String dir, Map<String, dynamic> scc, {String? lastPath}) {
     final Object? size = scc['length'];
     if (at is! int || size is! int) {
       throw FormatException(
-        'kernel_link: the index lists $key in the bundle $dir/$bundle '
+        'kernel_link: the index lists $key in the bundle $root/$bundle '
         'without a whole-number offset and length '
         '(offset: $at, length: $size).',
       );
@@ -124,12 +141,13 @@ _Kernel _kernelOf(String dir, Map<String, dynamic> scc, {String? lastPath}) {
     offset = at;
     length = size;
   }
-  final rawPath = '$dir/${bundle ?? scc['dill']}';
+  final rawPath = '$root/${bundle ?? scc['dill']}';
   return _Kernel(
     rawPath == lastPath ? lastPath! : rawPath,
     key,
     (scc['defines'] as List).cast<String>(),
     (scc['imports'] as List).cast<String>()..sort(),
+    shared: identical(root, dir) ? null : root,
     offset: offset,
     length: length,
   );
@@ -149,6 +167,9 @@ class _CachedEntry<T> {
   final Uint8List? contentSha256;
   final int byteSize;
   int tick;
+
+  /// What a note says of the file, when one was compared with it.
+  NotedFile? noted;
 }
 
 /// Caches parsed `index.json` manifests, `--base-keys` sets, and `.dill` bytes
@@ -363,9 +384,78 @@ class KernelLinkCache {
     _evictForTotalBudget(entryBytes);
   }
 
-  List<_Kernel> kernelsOf(String dir, Map<String, Uint8List>? inputs) {
-    final String normDir = normalizePath(dir);
-    final indexPath = '$dir/index.json';
+  /// The shared directory to read in place of the module [dir], or null when
+  /// [dir] holds the module itself and no note. The index of the shared one is
+  /// compared with the note here, its kernels when they are read
+  /// ([sharedBytesOf]).
+  SharedDirectory? sharedOf(
+    String dir,
+    String shared,
+    Map<String, Uint8List>? inputs,
+  ) {
+    if (_lookupDigest('$dir/index.json', inputs) != null) return null;
+    final note = File('$dir/$sameNoteName');
+    if (!note.existsSync()) return null;
+    return SharedDirectory(
+      dir,
+      shared,
+      utf8.decode(note.readAsBytesSync(), allowMalformed: true),
+    );
+  }
+
+  /// The contents of the kernels' file [path] of [directory], which has to be
+  /// the one the note means.
+  Uint8List sharedBytesOf(
+    SharedDirectory directory,
+    String path,
+    Map<String, Uint8List>? inputs,
+  ) {
+    final String name = path.substring(directory.shared.length + 1);
+    final Uint8List bytes;
+    try {
+      bytes = dillBytesOf(path, inputs);
+    } on FileSystemException {
+      directory.check(name, null);
+      rethrow;
+    }
+    final _CachedEntry<Uint8List>? cached = _dillCache[normalizePath(path)];
+    final NotedFile found = cached != null && identical(cached.value, bytes)
+        ? cached.noted ??= notedFileOf(bytes)
+        : notedFileOf(bytes);
+    directory.check(name, found);
+    return bytes;
+  }
+
+  /// The kernels of the module [dir], read from its [shared] directory when it
+  /// has one. They are called after [dir] all the same.
+  List<_Kernel> kernelsOf(
+    String dir,
+    Map<String, Uint8List>? inputs, {
+    SharedDirectory? shared,
+  }) {
+    final ({List<_Kernel> kernels, NotedFile? noted}) index = _indexOf(
+      dir,
+      inputs,
+      shared,
+    );
+    shared?.check('index.json', index.noted);
+    return index.kernels;
+  }
+
+  /// What the index of the module [dir] lists, and with a [shared] directory
+  /// what a note says of that one's index.
+  ({List<_Kernel> kernels, NotedFile? noted}) _indexOf(
+    String dir,
+    Map<String, Uint8List>? inputs,
+    SharedDirectory? shared,
+  ) {
+    final String root = shared?.shared ?? dir;
+    // The kernels of a shared directory are called after [dir], so they are an
+    // entry of their own. No path has a line break.
+    final String normDir = shared == null
+        ? normalizePath(dir)
+        : '${normalizePath(dir)}\n${normalizePath(root)}';
+    final indexPath = '$root/index.json';
     final Uint8List? digest = _lookupDigest(indexPath, inputs);
     final bool hasDigest = digest != null && digest.isNotEmpty;
     final _CachedEntry<List<_Kernel>>? cached = _indexCache.remove(normDir);
@@ -376,12 +466,19 @@ class KernelLinkCache {
         cached.tick = ++_clock;
         _indexCache[normDir] = cached;
         _hits++;
-        return cached.value;
+        return (kernels: cached.value, noted: cached.noted);
       }
       _indexBytesTotal -= cached.byteSize;
     }
 
-    final Uint8List bytes = File(indexPath).readAsBytesSync();
+    final Uint8List bytes;
+    try {
+      bytes = File(indexPath).readAsBytesSync();
+    } on FileSystemException {
+      shared?.check('index.json', null);
+      if (File('$root/$sameNoteName').existsSync()) throw unnamedShared(root);
+      rethrow;
+    }
     final int entryBytes = bytes.length;
     final Uint8List? contentSha256 = hasDigest ? null : sha256Of(bytes);
     if (!hasDigest &&
@@ -396,17 +493,18 @@ class KernelLinkCache {
         _indexBytesTotal += entryBytes;
       }
       _hits++;
-      return cached.value;
+      return (kernels: cached.value, noted: cached.noted);
     }
     _reads++;
     if (cached != null) _stale++;
+    final NotedFile? noted = shared == null ? null : notedFileOf(bytes);
 
     final json = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
     final List<_Kernel> kernels = [];
     String? lastPath;
     final Iterable<Map<String, dynamic>> sccs = (json['sccs'] as List).cast();
     for (final scc in sccs) {
-      final _Kernel kernel = _kernelOf(dir, scc, lastPath: lastPath);
+      final _Kernel kernel = _kernelOf(dir, root, scc, lastPath: lastPath);
       lastPath = kernel.path;
       kernels.add(kernel);
     }
@@ -423,10 +521,10 @@ class KernelLinkCache {
         contentSha256: contentSha256,
         byteSize: entryBytes,
         tick: ++_clock,
-      );
+      )..noted = noted;
       _indexBytesTotal += entryBytes;
     }
-    return kernels;
+    return (kernels: kernels, noted: noted);
   }
 
   /// Evicts base-key entries, then others, until [entryBytes] more fit.
@@ -689,6 +787,27 @@ int linkOne(
   required StringSink errSink,
   WorkerTiming? timing,
 }) {
+  try {
+    return _linkOne(
+      rawArgs,
+      cache: cache,
+      inputs: inputs,
+      errSink: errSink,
+      timing: timing,
+    );
+  } on SharedDirectoryException catch (e) {
+    errSink.writeln('kernel_link: ${e.message}');
+    return 1;
+  }
+}
+
+int _linkOne(
+  List<String> rawArgs, {
+  required KernelLinkCache cache,
+  required Map<String, Uint8List>? inputs,
+  required StringSink errSink,
+  required WorkerTiming? timing,
+}) {
   final _LinkArgs parsed = _parseLinkArgs(rawArgs);
   final String output = parsed.paths[0];
   timing?.subject = output;
@@ -702,10 +821,17 @@ int linkOne(
     depDirs = parsed.paths.skip(1);
   }
 
+  final shared = <String, SharedDirectory>{};
+  for (final MapEntry(key: dir, value: other) in parsed.shared.entries) {
+    if (cache.sharedOf(dir, other, inputs) case final SharedDirectory found) {
+      shared[dir] = found;
+    }
+  }
   final _Indexed indexed = _indexKernels(
     cache,
     seedModules: parsed.seedModules,
     depDirs: depDirs,
+    shared: shared,
     inputs: inputs,
   );
   final Set<String> baseKeys = parsed.baseKeysPath != null
@@ -779,6 +905,9 @@ int linkOne(
     appendBasePath: parsed.appendBasePath,
     writeKeysPath: parsed.writeKeysPath,
     texts: parsed.texts,
+    shared: {
+      for (final SharedDirectory found in shared.values) found.shared: found,
+    },
     cache: cache,
     inputs: inputs,
     timing: timing,
@@ -801,6 +930,7 @@ typedef _LinkArgs = ({
   String? partOutput,
   List<String> seedModules,
   List<String> texts,
+  Map<String, String> shared,
   List<String> paths,
 });
 
@@ -1077,6 +1207,7 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
   String? partOutput;
   final seedModules = <String>[];
   final texts = <String>[];
+  final shared = <String, String>{};
   final paths = <String>[];
   String nextValue(int index, String flag) {
     if (index >= rawArgs.length) {
@@ -1112,6 +1243,8 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
       partOutput = nextValue(++i, arg);
     } else if (arg == '--texts') {
       texts.add(nextValue(++i, arg));
+    } else if (arg == '--shared-module') {
+      shared[nextValue(++i, arg)] = nextValue(++i, arg);
     } else if (arg == '--seed-module') {
       seedModules.add(nextValue(++i, arg));
     } else if (arg == '--platform' && i + 1 < rawArgs.length) {
@@ -1121,6 +1254,12 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
     } else {
       paths.add(arg);
     }
+  }
+  if (shared.isNotEmpty && seedModules.isNotEmpty) {
+    throw const FormatException(
+      'kernel_link: --shared-module is for the link of an entry, and not for '
+      '--seed-module.',
+    );
   }
   return (
     label: label,
@@ -1136,6 +1275,7 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
     partOutput: partOutput,
     seedModules: seedModules,
     texts: texts,
+    shared: shared,
     paths: paths,
   );
 }
@@ -1153,13 +1293,18 @@ _Indexed _indexKernels(
   KernelLinkCache cache, {
   required List<String> seedModules,
   required Iterable<String> depDirs,
+  required Map<String, SharedDirectory> shared,
   required Map<String, Uint8List>? inputs,
 }) {
   final owner = <String, _Kernel>{};
   final kernelsByDir = <String, List<_Kernel>>{};
   List<_Kernel>? leftOut;
   for (final dir in <String>{...seedModules, ...depDirs}) {
-    final List<_Kernel> kernels = cache.kernelsOf(dir, inputs);
+    final List<_Kernel> kernels = cache.kernelsOf(
+      dir,
+      inputs,
+      shared: shared[dir],
+    );
     kernelsByDir[dir] = kernels;
     for (var k = 0; k < kernels.length; k++) {
       final _Kernel kernel = kernels[k];
@@ -1482,7 +1627,8 @@ class _KernelComparison {
 }
 
 /// Concatenates the platform and linked kernels into [output], and records
-/// the emitted keys when asked.
+/// the emitted keys when asked. `shared` has each shared directory that is read
+/// in the place of a module, by its path.
 typedef _LinkedOutput = ({
   String output,
   String? platform,
@@ -1492,6 +1638,7 @@ typedef _LinkedOutput = ({
   String? appendBasePath,
   String? writeKeysPath,
   List<String> texts,
+  Map<String, SharedDirectory> shared,
   KernelLinkCache cache,
   Map<String, Uint8List>? inputs,
   WorkerTiming? timing,
@@ -1557,9 +1704,20 @@ void _emitLinked(_LinkedOutput linked) {
     }
     var held = 0;
     final Uint8List? Function(String uri) textOf = _textsOf(linked);
+    String? checked;
     for (final kernel in emitted) {
+      final String path = kernel.path;
+      // The kernels of a bundle have one path between them, mostly in a row.
+      final String? shared = path == checked ? null : kernel.shared;
+      if (shared != null) checked = path;
       final Uint8List whole = kernel.bytesIn(
-        linked.cache.dillBytesOf(kernel.path, linked.inputs),
+        shared == null
+            ? linked.cache.dillBytesOf(path, linked.inputs)
+            : linked.cache.sharedBytesOf(
+                linked.shared[shared]!,
+                path,
+                linked.inputs,
+              ),
       );
       for (final Uint8List bytes
           in linked.texts.isEmpty || kernel == entry
@@ -1583,6 +1741,10 @@ void _emitLinked(_LinkedOutput linked) {
     if (linked.appendBasePath case final String base) {
       out.writeFromSync(linked.cache.dillBytesOf(base, linked.inputs));
     }
+  } on SharedDirectoryException {
+    // No part of a program stays behind.
+    out.truncateSync(0);
+    rethrow;
   } finally {
     out.closeSync();
   }

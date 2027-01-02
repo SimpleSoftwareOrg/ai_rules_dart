@@ -32,6 +32,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'lib/same_note.dart' show sameNoteName;
 import 'lib/worker_protocol.dart' show sha256Of;
 
 /// The directories that a closure file means by its short names, `=<rel>` or
@@ -104,7 +105,9 @@ class ClosureNames {
     }();
     final found = <String>[
       for (final folder in folders)
-        if (declared.isEmpty || declared.containsKey('$folder/$rel/index.json'))
+        if (declared.isEmpty ||
+            declared.containsKey('$folder/$rel/index.json') ||
+            declared.containsKey('$folder/$rel/$sameNoteName'))
           '$folder/$rel',
     ];
     if (declared.isEmpty && (again || found.length > 1)) {
