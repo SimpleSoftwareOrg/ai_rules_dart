@@ -307,6 +307,26 @@ string_flag(
     visibility = ["//visibility:public"],
 )
 
+# Experimental. What a debug web application compiles with. `same`: what its
+# `compiler` says, one whole-program compile as in a release. `dartdevc`: a
+# JavaScript module per library, as `flutter run -d chrome`, so an edit compiles
+# the edited library alone. Profile and release builds do not read it, and a
+# `flutter_web_bundle` can say it for itself (`debug_compiler`):
+#
+#   build --@rules_flutter//flutter:web_debug_compiler=dartdevc
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+string_flag(
+    name = "web_debug_compiler",
+    build_setting_default = "same",
+    scope = "target",
+    values = [
+        "same",
+        "dartdevc",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 # Collect branch coverage (`BRDA`, `BRF`, `BRH` records) in `bazel coverage`
 # for `flutter_test` targets. Function coverage is always collected:
 #

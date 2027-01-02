@@ -360,6 +360,8 @@ _MODULE_CONFIGURATION = _UNREAD_BY_MODULES | {_MODE: "fastbuild", _DEBUG_MODULES
 # `bazel test` has. Only what the simulator app's rule set goes.
 _IOS_CPUS = [IOS_MULTI_CPUS, IOS_MULTI_CPUS_REPLACED]
 
+_APP_MODULE_OPTIONS = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES, HOOK_LINKING_SETTING, _MODE] + _IOS_CPUS + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys()
+
 def _no_modules(settings):
     return {_DEBUG_MODULES: _is_debug(settings), HOOK_LINKING_SETTING: not _is_debug(settings)}
 
@@ -388,7 +390,43 @@ def _app_modules_impl(settings, attr):
 app_modules_transition = transition(
     implementation = _app_modules_impl,
     inputs = [_FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM, _MODE] + _IOS_CPUS + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
-    outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES, HOOK_LINKING_SETTING, _MODE] + _IOS_CPUS + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
+    outputs = _APP_MODULE_OPTIONS,
+)
+
+# What a debug web application compiles with (`flutter_web_bundle.debug_compiler`, `//flutter:web_debug_compiler`).
+WEB_DEBUG_COMPILERS = ["auto", "same", "dartdevc"]
+_WEB_DEBUG_COMPILER = str(Label("//flutter:web_debug_compiler"))
+WEB_DEBUG_COMPILER_ATTR = attr.label(
+    doc = "The //flutter:web_debug_compiler build setting: what a debug web application with `debug_compiler = \"auto\"` compiles with.",
+    default = Label("//flutter:web_debug_compiler"),
+    providers = [BuildSettingInfo],
+)
+
+def web_debug_compiler(attribute, setting):
+    """What a web application's debug build compiles with.
+
+    Args:
+        attribute: The application's `debug_compiler`.
+        setting: The value of `//flutter:web_debug_compiler`.
+
+    Returns:
+        `"same"` (the compiler that its `compiler` names) or `"dartdevc"` (a module per library).
+    """
+    return setting if attribute == "auto" else attribute
+
+def _web_modules_impl(settings, attr):
+    if web_debug_compiler(attr.debug_compiler, settings[_WEB_DEBUG_COMPILER]) != "dartdevc":
+        return {}
+    if _is_debug(settings) and not attr.profile:
+        return _app_modules_impl(settings, attr)
+    return {k: settings[k] for k in _APP_MODULE_OPTIONS} | {_DEBUG_MODULES: False}
+
+# `flutter_web_bundle.module_deps`: the edge its debug modules compile on, as an application's do. A target that
+# compiles none keeps the configuration of `deps`, so that its closure is analysed once.
+web_modules_transition = transition(
+    implementation = _web_modules_impl,
+    inputs = [_FASTBUILD_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM, _WEB_DEBUG_COMPILER] + _APP_MODULE_OPTIONS,
+    outputs = _APP_MODULE_OPTIONS,
 )
 
 def _test_modules_impl(settings, attr):

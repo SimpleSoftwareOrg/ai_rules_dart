@@ -124,6 +124,8 @@ ArgParser get _parser => ArgParser()
   ..addOption('pwa-strategy')
   ..addOption('renderer')
   ..addFlag('wasm')
+  // `main.dart.js` loads the modules of a debug build (`dartdevc`).
+  ..addFlag('ddc', negatable: false)
   // With `--wasm`: whether the dart2js fallback is built beside it, as
   // `flutter build web --wasm` builds it. Off, the WASM build is listed alone,
   // as `flutter run -d chrome --wasm` serves it.
@@ -916,7 +918,17 @@ Future<void> _web(Environment environment, ArgResults args) async {
   // templated files, then the built-in assets, then the service worker,
   // which hashes everything before it.
   await bundle.build(environment);
-  await bundle.templatedFilesTarget.build(environment);
+  final WebTemplatedFiles templates = args.flag('ddc')
+      // As `WebAssetServer` describes the build it serves.
+      ? WebTemplatedFiles(<Map<String, Object?>>[
+          <String, Object?>{
+            'compileTarget': 'dartdevc',
+            'renderer': renderer.name,
+            'mainJsPath': 'main.dart.js',
+          },
+        ])
+      : bundle.templatedFilesTarget;
+  await templates.build(environment);
   await WebBuiltInAssets(fs).build(environment);
   if (args.option('mode') == 'debug' && wasm && !args.flag('js-fallback')) {
     _allowWasmInEveryBrowser(environment);

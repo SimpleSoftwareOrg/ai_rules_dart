@@ -307,6 +307,12 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+alias(
+    name = "ddc_dart_sdk_js_map",
+    actual = ":web-sdk/{ddc_dart_sdk_js}.map",
+    visibility = ["//visibility:public"],
+)
+
 exports_files(
     glob(["web-sdk/**"]),
     visibility = ["//visibility:public"],

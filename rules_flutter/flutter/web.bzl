@@ -58,10 +58,15 @@ def flutter_web_bundle(name, web_sdk = None, **kwargs):
     Args:
         name: Name of the target that builds the web bundle with its deployment artifacts.
         web_sdk: Optional web SDK repo name (e.g. "@my_flutter_web_sdk").
-            Defaults to "@flutter_web_sdk".
+            Defaults to "@flutter_web_sdk". A target with one of its own is never
+            compiled as modules (`debug_compiler`).
         **kwargs: All other arguments forwarded to the underlying rule.
     """
     if web_sdk:
+        # An aspect compiles the modules, and it takes no SDK from the target.
+        if kwargs.get("debug_compiler", "auto") not in ["auto", "same"]:
+            fail("%s: `debug_compiler` compiles modules against @flutter_web_sdk alone; drop it, or `web_sdk`" % name)
+        kwargs["debug_compiler"] = "same"
         repo = web_sdk.lstrip("@")
         kwargs["_dart2wasm_platform_dill"] = Label("@%s//:web-sdk/kernel/dart2wasm_platform.dill" % repo)
         kwargs["_dart2js_platform_dill"] = Label("@%s//:web-sdk/kernel/dart2js_platform.dill" % repo)

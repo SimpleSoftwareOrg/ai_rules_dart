@@ -59,6 +59,19 @@ flutter_web_app(
     ],
 )
 
+# A debug build of this one compiles each library to a module of JavaScript, as
+# `flutter run -d chrome` does.
+flutter_web_app(
+    name = "app_modules",
+    package_name = "web_example",
+    debug_compiler = "dartdevc",
+    pub_packages = "@deps//packages",
+    pubspec_srcs = _PUBSPEC_SRCS,
+    deps = [
+        "@deps//:flutter",
+    ],
+)
+
 # =============================================================================
 # Approach 2: Tier 2 — flutter_web_bundle (explicit control)
 # JS build (dart2js + canvaskit) — legacy, wider browser support
