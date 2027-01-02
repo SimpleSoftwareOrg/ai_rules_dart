@@ -118,6 +118,16 @@ commands:
     os: [linux, macos]
     run: bazel test --test_output=errors --test_filter=another //:web_group_test
     min_tests_executed: 1
+  # The one case that matches is outside the group: a spec has to run one.
+  - name: a filter that matches nothing in a web group passes it, as it passes a file alone
+    os: [linux, macos]
+    run: bazel test --test_output=errors --test_filter=BigInt //:web_group_test //:passing_test_on_modules //:parity_numbers_test
+    min_tests_executed: 1
+    expect:
+      output_contains:
+        - "Executed 3 out of 3 tests: 3 tests pass."
+      test_xml_contains:
+        - testsuite name="test/looks_for_state_test.dart" tests="0" failures="0" errors="0"
   - name: the parity tests pass as compiled by dart2js
     os: [linux, macos]
     run: bazel test --test_output=errors //:parity
