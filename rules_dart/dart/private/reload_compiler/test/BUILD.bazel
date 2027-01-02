@@ -1,4 +1,4 @@
-"""The reload compiler against the stock compiler, over random edits: see README.md."""
+"""The reload compiler against the stock compiler, over random edits."""
 
 load("//dart:defs.bzl", "dart_binary", "dart_test")
 load("//dart/private:reload_compiler_program.bzl", "reload_compiler_program")

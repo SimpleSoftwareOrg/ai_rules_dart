@@ -35,8 +35,8 @@ The libraries that `main` leads to, as they were sent to the app:
 Three things may differ, and the series counts the first two: the order of
 methods; the default values of forwarders to `noSuchMethod` and of signatures
 that nobody calls, which the stock compiler itself gives or not, by what it
-compiles together; and offsets
-of arguments and type parameters, which a kernel file does not hold.
+compiles together; and offsets of arguments and type parameters, which a kernel
+file does not hold.
 
 A line to `NarrowReload.tell` is a fault too: the compiler answers a fault of
 its own with a compilation of everything, which would hide it here.
@@ -50,14 +50,26 @@ is printed and counted, and that program ends.
 
 ## What the generator makes
 
-| | |
-| --- | --- |
-| Libraries | two packages, parts, imports in circles, `show`, `hide`, prefixes, deferred imports, exports of exports |
-| Declarations | variables (also `late`), constants, functions (also `async`, generators, `external`), getters and setters, typedefs of classes, functions and records, classes (generic ones with bounds, `abstract`, `base`, `final`, `interface`), mixins, mixin applications, sealed classes, enums with members, extensions, extension types |
-| Members | fields, static ones and constants, getters and setters (also `covariant`), methods, operators, `call`, `noSuchMethod`, constructors: constant, named, redirecting, with super parameters, redirecting factories; names that the language calls (`iterator`, `then`), `$` names, private ones |
-| Expressions | constants and tear-offs in lists, records, maps, `identical`, `is` and default values; annotations; patterns; exhaustive switches; names only in an interpolation; members of values whose library is not imported |
-| Edits | each of these added, changed or taken away; headers of classes; enum values; imports and exports; comments and order; code moved to a part; files added, removed or lost; half a rename, with an error; two or three of them at once |
-| Sessions | restarts, edits that the app rejects, edits on top of errors and their undo, a start from a kernel file |
+- **Libraries**: two packages, parts, imports in circles, `show`, `hide`,
+  prefixes, deferred imports, exports of exports
+- **Declarations**: variables (also `late`), constants, functions (also `async`,
+  generators, `external`), getters and setters, typedefs of classes, functions
+  and records, classes (generic ones with bounds, `abstract`, `base`, `final`,
+  `interface`), mixins, mixin applications, sealed classes, enums with members,
+  extensions, extension types
+- **Members**: fields, static ones and constants, getters and setters (also
+  `covariant`), methods, operators, `call`, `noSuchMethod`, constructors:
+  constant, named, redirecting, with super parameters, redirecting factories;
+  names that the language calls (`iterator`, `then`), `$` names, private ones
+- **Expressions**: constants and tear-offs in lists, records, maps, `identical`,
+  `is` and default values; annotations; patterns; exhaustive switches; names
+  only in an interpolation; members of values whose library is not imported
+- **Edits**: each of these added, changed or taken away; headers of classes;
+  enum values; imports and exports; comments and order; code moved to a part;
+  files added, removed or lost; half a rename, with an error; two or three of
+  them at once
+- **Sessions**: restarts, edits that the app rejects, edits on top of errors and
+  their undo, a start from a kernel file
 
 The series prints under `never` which of these a run did not make.
 
