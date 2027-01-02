@@ -72,7 +72,7 @@ Change them only when the version they name leaves the table.
    (its tool is built with the default Flutter's Dart, which that version may
    be). A new `MODULE_COMPILER_SOURCES` row starts from the newest row's package
    language versions; check them against the `sdk:` lower bounds in
-   `pkg/{_fe_analyzer_shared,build_integration,front_end,kernel,vm}/pubspec.yaml`
+   `pkg/{_fe_analyzer_shared,_js_interop_checks,build_integration,dev_compiler,front_end,js_shared,kernel,vm}/pubspec.yaml`
    of the tag (a value below what the sources use fails the tool's build)
 3. Run the suites with the new version and with the default it replaces, by
    `dart_version` in `MODULE.bazel`:

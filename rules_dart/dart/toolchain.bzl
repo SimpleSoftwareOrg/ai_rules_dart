@@ -45,20 +45,26 @@ _SUPPORTED_CROSS_TARGET_PAIRS = {
     ("linux", "arm"): True,
 }
 
-def _sdk_dartvm_file(tool_files):
-    """Returns the SDK's `dartvm` File in the full SDK set, or None.
+def _full_sdk_files(tool_files):
+    """Finds the files the rules name by themselves in the full SDK set, in one walk.
 
     Args:
       tool_files: Depset of every file in the SDK (`sdk_root`).
 
     Returns:
-      The `dartvm` (or `dartvm.exe`) File, or None for an SDK layout without
-      one, where `bin/dart` is the VM itself.
+      `struct(dartvm, web_platform)`. `dartvm` is the `dartvm` (or
+      `dartvm.exe`) File, or None for an SDK layout without one, where
+      `bin/dart` is the VM itself. `web_platform` is the outline of the web's
+      `dart:` libraries, or None for an SDK without it.
     """
+    dartvm = None
+    web_platform = None
     for f in tool_files.to_list():
-        if f.basename in ("dartvm", "dartvm.exe"):
-            return f
-    return None
+        if dartvm == None and f.basename in ("dartvm", "dartvm.exe"):
+            dartvm = f
+        elif f.basename == "ddc_outline.dill" and f.path.endswith("/lib/_internal/ddc_outline.dill"):
+            web_platform = f
+    return struct(dartvm = dartvm, web_platform = web_platform)
 
 def _subset_with_dartvm(subset, dartvm):
     """Returns `subset` carrying `dartvm`, for an action that runs the launcher.
@@ -69,7 +75,7 @@ def _subset_with_dartvm(subset, dartvm):
 
     Args:
       subset: A depset of SDK files (one of the toolchain's subsets).
-      dartvm: The SDK's `dartvm` File, from `_sdk_dartvm_file`.
+      dartvm: The SDK's `dartvm` File, from `_full_sdk_files`.
 
     Returns:
       `subset` unchanged when it already holds the file, else the union.
@@ -295,7 +301,7 @@ def _patched_snapshot(ctx, sdk_files, dart, snapshot_suffix, out_name, kind):
     # so the action runs the `dartvm` from the full SDK set directly, declared
     # as an input like every other file it reads. An SDK layout without
     # `dartvm` keeps the launcher.
-    runner = _sdk_dartvm_file(sdk_files)
+    runner = _full_sdk_files(sdk_files).dartvm
     if runner == None:
         runner = dart
     patched = ctx.actions.declare_file(out_name)
@@ -358,7 +364,8 @@ def _dart_toolchain_impl(ctx):
     # summary rules and the codegen script branches) — so the file stays
     # declared there without listing it twice. An SDK layout without `dartvm`
     # keeps its subsets as they are and keeps running the launcher.
-    dartvm = _sdk_dartvm_file(tool_files)
+    full_sdk_files = _full_sdk_files(tool_files)
+    dartvm = full_sdk_files.dartvm
     if dartvm != None:
         compile_files = _subset_with_dartvm(compile_files, dartvm)
         runtime_files = _subset_with_dartvm(runtime_files, dartvm)
@@ -418,6 +425,8 @@ def _dart_toolchain_impl(ctx):
         module_compiler_prebuilt = module_compiler_abi >= 4,
         # `--output-texts`; the `kernel_link` of every rules_dart that sets this field takes `--texts`.
         module_compiler_texts = module_compiler_abi >= 5,
+        # `--target dartdevc`: what its modules compile against, None when no web module can be compiled.
+        module_compiler_web_platform = full_sdk_files.web_platform if module_compiler_abi >= 6 else None,
         template_variables = template_variables,
         default = default,
     )

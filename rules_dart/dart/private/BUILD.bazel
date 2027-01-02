@@ -376,6 +376,19 @@ bzl_library(
 )
 
 bzl_library(
+    name = "dart_web_module",
+    srcs = ["dart_web_module.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_settings",
+        ":dart_kernel",
+        ":kernel_library_state",
+        ":kernel_params",
+        "//dart:providers",
+    ],
+)
+
+bzl_library(
     name = "binary_compile",
     srcs = ["binary_compile.bzl"],
     visibility = ["//visibility:public"],
