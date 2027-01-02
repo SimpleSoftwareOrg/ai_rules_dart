@@ -1104,9 +1104,11 @@ Duration takeWorkerClockOffset(List<String> args) {
   return offset;
 }
 
-/// Returns a clock shifted by [offset] from [wallNow].
-DateTime Function() workerClock(Duration offset) =>
-    offset == Duration.zero ? wallNow : () => wallNow().add(offset);
+/// Returns a clock shifted by [offset] from [clock].
+DateTime Function() workerClock(
+  Duration offset, [
+  DateTime Function() clock = wallNow,
+]) => offset == Duration.zero ? clock : () => clock().add(offset);
 
 /// The `request_id` and `cancel` fields of a raw `WorkRequest` payload, read
 /// without decoding the other fields (a request with thousands of inputs is
@@ -1318,7 +1320,8 @@ Duration shorterIdleDelay(Duration delay, {Map<String, String>? environment}) {
 /// then. Without it that request has no known arrival.
 ///
 /// Only the driver in `//dart/private/late_read` sets [_idleVariable], as its
-/// tests cannot wait for a real pause.
+/// tests cannot wait for a real pause. [clock] and [startTimer] are for tests
+/// that depend on no real time.
 Future<void> serveWorker({
   required Stream<List<int>> input,
   required IOSink output,
@@ -1329,10 +1332,11 @@ Future<void> serveWorker({
   Duration idleDelay = idleCompactDelay,
   void Function() onIdle = compactHeap,
   Duration clockOffset = Duration.zero,
+  DateTime Function() clock = wallNow,
   Timer Function(Duration duration, void Function() callback) startTimer =
       Timer.new,
 }) async {
-  final DateTime Function() now = workerClock(clockOffset);
+  final DateTime Function() now = workerClock(clockOffset, clock);
   final Duration pause = shorterIdleDelay(idleDelay);
   final jobs = <int, _Job>{};
   final running = <Future<void>>{};
@@ -1342,7 +1346,7 @@ Future<void> serveWorker({
   final Future<void> Function(WorkerResponse) write = _serialWriter(output);
   Future<void> send(WorkerResponse response) {
     // Must stay on the unshifted wall clock so sentAfter never moves ahead of a late file.
-    place.answering(wallNow());
+    place.answering(clock());
     return write(response);
   }
 
