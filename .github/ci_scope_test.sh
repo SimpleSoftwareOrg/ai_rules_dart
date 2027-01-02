@@ -257,7 +257,7 @@ inert_reference_hits() {
   for mod in $(git -C "$r" ls-files | grep -E '^rules_[a-z]+/[^/]+\.md$' | cut -d/ -f1 | sort -u); do
     git -C "$r" ls-files "$mod/*.md" | grep -E "^$mod/[^/]+\.md$" | { grep -Fxf "$names" || true; } | sed "s#^$mod/##" >"$bare"
     hits="$hits
-$(git -C "$r" ls-files "$mod/*BUILD" "$mod/*BUILD.bazel" "$mod/*e2e.yaml" "$mod/*.sh" ".github/*.sh" ".github/workflows/*.yaml" ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:*release_gate_test.sh' ':!:*_test.sh' | (cd "$r" && xargs grep -nHwF -f "$bare" 2>/dev/null) | grep -vE "$nocomment" | { if [ -s "$bare" ]; then grep -vE "/($(sed 's/\./\\./g' "$bare" | paste -sd'|'))([^A-Za-z0-9_]|$)"; else cat; fi; } || true)"
+$(git -C "$r" ls-files "$mod/*BUILD" "$mod/*BUILD.bazel" "$mod/*e2e.yaml" "$mod/*.sh" ".github/*.sh" ".github/workflows/*.yaml" ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:*release_gate_test.sh' ':!:*_test.sh' | (cd "$r" && xargs grep -nHwF -f "$bare" 2>/dev/null) | grep -vE "$nocomment" | { if [ -s "$bare" ]; then grep -vE "/($(sed 's/\./\\./g' "$bare" | paste -sd'|' -))([^A-Za-z0-9_]|$)"; else cat; fi; } || true)"
   done
   hits="$hits
 $(git -C "$r" ls-files '*.bzl' ':!:rules_dart/third_party' ':!:rules_flutter/flutter/tests/swiftpm_package_test.bzl' | (cd "$r" && xargs grep -nHF -f "$quoted" 2>/dev/null) | grep -vE "$nocomment" || true)"

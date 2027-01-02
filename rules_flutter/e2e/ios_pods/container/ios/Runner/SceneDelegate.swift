@@ -19,7 +19,7 @@ class SceneDelegate: FlutterSceneDelegate {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
   }
 
-  /// The proof steps of `dev/ios_container` wait for this file.
+  /// Tells a test on the Mac that the app drew its first frame.
   private func writeFirstFrameMarker() {
     guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
     try? "first-frame\n".write(to: dir.appendingPathComponent("first-frame.txt"), atomically: true, encoding: .utf8)

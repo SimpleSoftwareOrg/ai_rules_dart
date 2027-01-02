@@ -57,6 +57,7 @@ What you build for, and how much it may change. The same words are used for the 
 | Windows apps | beta |
 | Apple-OS build hooks | beta |
 | `flutter_dev` on iOS and macOS | experimental |
+| iOS simulator apps from a container on a Mac ([`flutter-container`](../rules_flutter/docs/flutter-container.md)) | experimental |
 | Add-to-app (Android AARs, iOS xcframeworks) | experimental |
 
 `apple_model` (CocoaPods) is iOS only; macOS hybrid builds are unsupported (see [CocoaPods model limits](../rules_flutter/docs/ios-pods-from-model.md#limits)).

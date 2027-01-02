@@ -10,6 +10,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tool_tests as t  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(t.__file__)))
+# A commit in a linked worktree runs its hooks with GIT_DIR and GIT_INDEX_FILE set: without this the commits that a test
+# makes in its own folder land on the branch that is being committed to.
+for name in [n for n in os.environ if n.startswith("GIT_")]:
+    del os.environ[name]
 
 
 def summary(label, status):

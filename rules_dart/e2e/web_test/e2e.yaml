@@ -19,3 +19,52 @@ commands:
     os: [linux, macos]
     run: bazel test --test_output=errors //:parity
     min_tests_executed: 41
+  - name: the same suites pass from web modules
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:async_test //:async_test_on_modules //:conditional_test //:conditional_test_on_modules //:deferred_test //:deferred_test_on_modules //:passing_test_on_modules
+    min_tests_executed: 7
+  - name: failing suite on web modules fails like the dart2js one
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:failing_test_on_modules
+    expect:
+      non_zero: true
+      output_contains:
+        - expects one to equal two
+        - "Expected: <2>"
+        - "Actual: <1>"
+        - test/failing_test.dart 8:5
+      test_xml_contains:
+        - expects one to equal two
+  - name: dart2js names the failing lines
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:trace_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "+1 -4: Some tests failed."
+        - test/trace_test.dart 7:18
+        - lib/faults.dart 3:55
+        - test/trace_test.dart 14:5
+        - "Bad state: deep fault — ü"
+        - "Invalid argument(s): later"
+        - one is not two
+  - name: web modules name the same failing lines
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:trace_test_on_modules
+    expect:
+      non_zero: true
+      output_contains:
+        - "+1 -4: Some tests failed."
+        - test/trace_test.dart 7:18
+        - package:web_test/faults.dart 3:18
+        - test/trace_test.dart 14:5
+        - "Bad state: deep fault — ü"
+        - "Invalid argument(s): later"
+        - one is not two
+  - name: a missing web module fails the test and is named
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:missing_module_test
+    expect:
+      non_zero: true
+      output_contains:
+        - package:web_test/dom_helpers.dart is in none of the 2 web modules
