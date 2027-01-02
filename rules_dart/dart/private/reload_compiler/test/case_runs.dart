@@ -55,7 +55,9 @@ Future<(String?, {String? missed})> runCase(
     }
   }
   return (
-    c.isStockWrong ? 'the stock compiler is not wrong any more' : null,
+    c.isStockWrong && !isLess
+        ? 'the stock compiler is not wrong any more'
+        : null,
     missed: session.missed,
   );
 }
@@ -72,16 +74,15 @@ Future<List<String>> runCases(
   bool show = false,
 }) async {
   final wrong = <String>[];
-  bool any = broken == null || broken == 'throw';
+  bool any = !isLess;
   for (final Case c in cases) {
     if (only != null && !c.name.contains(only)) continue;
-    final throws = broken == 'throw';
     final bool needs = broken == null || c.rules.contains(broken);
-    if (!all && (throws ? c.rules.isEmpty : !needs)) continue;
+    if (!all && (isThrowing ? c.rules.isEmpty : !needs)) continue;
     final (String? fault, :String? missed) = await runCase(
       platform,
       c,
-      goesOn: isLess || c.open != null && !throws,
+      goesOn: isLess || c.open != null && !isThrowing,
       log: show ? log : null,
     );
     if (fault != null && (isLess || missed != null)) {
@@ -93,7 +94,7 @@ Future<List<String>> runCases(
       if (missed == null && needs) {
         wrong.add('"${c.name}" passes without $broken');
       }
-    } else if (c.open != null && !throws) {
+    } else if (c.open != null && !isThrowing) {
       final String? shown = missed ?? fault;
       log('${shown == null ? 'CURED' : 'open'}: ${c.name} (${c.open})');
       if (shown != null) {

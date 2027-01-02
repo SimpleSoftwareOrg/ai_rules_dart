@@ -19,6 +19,10 @@ again: the same command with `--seed=S --program=P --edits=E`. Add `--show` for
 every edit, and `--shrink` to have everything taken out that the fault does not
 need. What is left is nearly a case for `cases.dart`.
 
+Some faults need an edit of one kind, and a mixed series meets them only once in
+tens of thousands of edits. `--kind=TEXT` makes only edits whose name has that
+text, such as `type`, `annotation` or `"static or final"`.
+
 ## What is compared
 
 The libraries that `main` leads to, as they were sent to the app:
@@ -62,7 +66,9 @@ These may differ, and the series counts all but the last:
 
 A line to `NarrowReload.tell` is a fault too: the compiler answers a fault of
 its own with a compilation of everything, which would hide it here. `--told` only
-counts them, to look for silent faults behind a known one.
+counts them, to look for silent faults behind a known one. That answer has to be
+right too: with `--throws` the compiler throws on purpose in every edit, each
+time at another place.
 
 If the stock compiler crashes, which it does for a few programs in a thousand,
 that program ends there, and is counted. It is also wrong at times after many

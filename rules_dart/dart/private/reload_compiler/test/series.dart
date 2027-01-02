@@ -1,6 +1,7 @@
 /// Random edits on random programs, from a seed.
 library;
 
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'compiler.dart';
@@ -80,13 +81,15 @@ Program withoutErrors(Program program, List<String> errors) {
 
 /// Runs the random program number [number] of [seed] through [edits] edits,
 /// and stops at the first fault. With [kind] the edits are those of
-/// [NamesGenerator] whose name has that text.
+/// [NamesGenerator] whose name has that text. With [throws] the reload compiler
+/// throws in every edit, after some of its calls.
 Future<ProgramResult> runProgram(
   Uint8List platform, {
   required int seed,
   required int number,
   required int edits,
   String? kind,
+  bool throws = false,
   void Function(String line)? log,
 }) async {
   final result = ProgramResult();
@@ -98,6 +101,7 @@ Future<ProgramResult> runProgram(
       number: number,
       edits: edits,
       kind: kind,
+      throws: throws,
       log: log,
     );
   } on StockFault catch (fault) {
@@ -113,6 +117,7 @@ Future<void> _run(
   required int number,
   required int edits,
   String? kind,
+  bool throws = false,
   void Function(String line)? log,
 }) async {
   final int start = seed * 1000 + number;
@@ -136,6 +141,7 @@ Future<void> _run(
   );
   final programs = <Program>[first];
   final steps = <Step>[];
+  final throwing = Random(start);
   Program good = first;
   var brokenFor = 0;
   for (var i = 0; i < edits; i++) {
@@ -169,6 +175,8 @@ Future<void> _run(
       what: kinds.join(', '),
       restart: generator.once(15),
       reject: generator.once(12),
+      // Few calls more often than many: a simple edit makes only some.
+      throwsAfter: throws ? throwing.nextInt(1 << throwing.nextInt(6)) : null,
     );
     programs.add(after);
     steps.add(step);
@@ -313,7 +321,7 @@ Future<Fault> shrink(
   for (final (int i, Step step) in [...best.steps].indexed) {
     if (!step.restart && !step.reject) continue;
     final List<Step> steps = [...best.steps];
-    steps[i] = Step(step.files, what: step.what);
+    steps[i] = Step(step.files, what: step.what, throwsAfter: step.throwsAfter);
     await attempt(best.programs, steps);
   }
   for (var smaller = true; smaller;) {
