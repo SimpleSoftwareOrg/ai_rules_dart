@@ -9,7 +9,7 @@ write to them.
 
 | | iOS | macOS | Android | Web |
 |---|---|---|---|---|
-| Needs on the Mac | Xcode with an iOS simulator | Xcode | the Android SDK with the platform and the NDK that the app names; to run it, an emulator or a phone | a browser |
+| Needs on the Mac | Xcode with an iOS simulator | Xcode | the Android SDK with the platform, the build tools and the NDK that the app names; to run it, an emulator or a phone | a browser |
 | Builds | debug apps for the simulator (arm64), with plugins, pods, Swift and storyboards | debug apps (arm64) | debug APKs, with plugins in Kotlin, Java, C and C++ (CMake) | `flutter_web_app` |
 | Needs `rules_flutter` | 1.19.0 | 1.19.0 | 1.20.0 | 1.19.0; 1.20.0 for integration tests |
 | `run` starts it | in the simulator | as an app of the Mac, in the App Sandbox | on the device that `adb` sees, else on your first emulator | in the browser, at an address of this Mac |
@@ -85,10 +85,16 @@ What it does not do:
 - **A shared cache is shared trust.** With `FLUTTER_CONTAINER_CACHE` two projects can use one cache, and save the downloads. What runs
   in one can then read and change what Bazel runs for the other.
 - **An app in the simulator is a program of your Mac.** The simulator is no sandbox: the app runs as your user, outside the
-  container. An Android app runs in the emulator or on the phone, and a web app in your browser, which confine it as any other.
-  `flutter-container run` starts one only when you call it.
+  container. `flutter-container run` starts one only when you call it.
+- **An Android app runs in the emulator or on the phone,** which confines it as any other. It takes the place, and the data, of an
+  app there that has the same application id and debug key. While `adb` runs on the Mac, programs that reach the Mac's local port 5037
+  can use the phone, and some engines let a container reach it. So the launcher stops the server of `adb` if it has started it.
+- **A web app runs in your browser,** which confines it as any other, and sends it the cookies that other servers at `127.0.0.1` have set.
 - **A macOS app is a program of your Mac too,** and here macOS confines it. `flutter-container run` copies the app out of the
-  project and signs it ad hoc with the App Sandbox: it may use the network and files that you pick, and nothing else of yours.
+  project and signs it ad hoc with the App Sandbox: it may use the network, this Mac's own servers included, and
+  files that you pick. Only the programs of the app and of its extensions can be started, each in the sandbox, under identifiers
+  that begin with `flutter-container.`, so it has none of the data of the same app built elsewhere. That is the confinement of an app from the App Store, which is less than a
+  container: it holds as far as macOS holds it.
   The entitlements of the project are not used, so a feature that needs another one (the camera, say) fails until you build the
   app on the Mac. An app in `build/flutter_container` that you open by hand is not confined.
 - **A tool that starts the launcher must set `PWD`** to its folder, as a shell does. The launcher compares the two to notice a
@@ -112,13 +118,12 @@ There it runs `container build //:app_ios` (or `app_macos`, `app_android`, `app_
 
 ## When something fails
 
-**Xcode is not found** ("no Xcode with the iOS simulator's SDK at /opt/Xcode.app"). The engine's virtual machine does not
-see the folder: add it as in [Start](#start), then `flutter-container stop`. With more than one Xcode, set `XCODE_APP` or
-`xcode-select`.
+**Xcode or the Android SDK "is empty here".** The engine's virtual machine does not see the folder: add it as in
+[Start](#start), then `flutter-container stop`.
 
-**The Android SDK is not found or empty.** The launcher takes `ANDROID_HOME`, else `~/Library/Android/sdk`. The virtual machine
-must see that folder too: add it as in [Start](#start), then `flutter-container stop`. When the build names missing packages,
-install them on the Mac with `sdkmanager` or Android Studio.
+**Another Xcode or Android SDK is wanted.** The launcher takes `XCODE_APP`, else what `xcode-select` names, and `ANDROID_HOME`, else
+`~/Library/Android/sdk`. Neither may be in the project, where the container could change them. When the build names missing Android
+packages, install them on the Mac with `sdkmanager` or Android Studio.
 
 **"aapt2 is a program for x86-64".** Google has the Android build tools for no other Linux. Docker Desktop, OrbStack and Colima
 emulate x86-64 as they are; for Colima, `binfmt: true` in its configuration is the switch.

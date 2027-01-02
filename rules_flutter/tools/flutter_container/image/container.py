@@ -17,6 +17,7 @@ import zipfile
 
 HOME = "/home/builder/flutter_container"
 OUT = "build/flutter_container"
+STATE = OUT + "/.state"  # this program's own files: no app has that name
 ANDROID = "/opt/android-sdk"  # the Mac's
 ANDROID_HERE = "/home/builder/android-sdk"  # the same with programs for this Linux
 ANDROID_RC = "/home/builder/android.bazelrc"
@@ -49,6 +50,9 @@ xcode_config(
 """
 
 
+UNSEEN = "The container's virtual machine must see its folder on the Mac: see \"is empty here\" in the guide of flutter-container"
+
+
 def fail(message):
     sys.exit("flutter-container: " + message)
 
@@ -72,16 +76,15 @@ def on_apple_chip():
 def setup(test=False):
     """Writes the Bazel repository that describes the mounted Xcode. Without one, Android and the web are left."""
     android()
-    if not os.path.isdir("/opt/Xcode.app"):
-        return 0
+    if not os.path.isfile("/opt/Xcode.app/Contents/version.plist"):
+        return 0  # Android, the web and the tests need none; `build` says what is missing
     if not test and not on_apple_chip():
         fail("this is not an Apple chip: Apple allows Xcode on Apple computers only")
     try:
         xcode = plist("/opt/Xcode.app/Contents/version.plist")
         sdk = plist(SDK + "/System/Library/CoreServices/SystemVersion.plist")
     except OSError as e:
-        fail("no Xcode with the iOS simulator's SDK at /opt/Xcode.app (%s). The container's virtual machine must see the "
-             "folder of Xcode on the Mac: see \"Xcode is not found\" in the guide of flutter-container" % e)
+        fail("no iOS simulator's SDK in the Xcode of the Mac (%s): install it in Xcode (Settings, Components)" % e)
     shutil.rmtree(HOME, ignore_errors=True)
     shutil.copytree("/opt/flutter_container/bazel", HOME)
     with open(HOME + "/REPO.bazel", "w"):
@@ -122,7 +125,7 @@ def android():
     if not os.path.isdir(ANDROID):
         missing = "no Android SDK on the Mac: install it with Android Studio, or set ANDROID_HOME. Then `flutter-container stop`"
     elif not os.path.isdir(ANDROID + "/platforms"):
-        missing = "the Android SDK of the Mac is empty here. The container's virtual machine must see its folder: see the guide"
+        missing = "the Android SDK of the Mac is empty here. " + UNSEEN
     elif subprocess.run(["sh", "-c", "/lib64/ld-linux-x86-64.so.2 --version"], capture_output=True).returncode:
         missing = "Android's aapt2 is a program for x86-64, which this container engine does not emulate: see the guide"
     else:
@@ -132,7 +135,7 @@ def android():
         except OSError:
             module = ""
         used = re.search(r'bazel_dep\(\s*name\s*=\s*"ai_rules_flutter",\s*version\s*=\s*"([0-9.]+)"', module)
-        overridden = re.search(r'local_path_override\(\s*module_name\s*=\s*"ai_rules_flutter"', module)
+        overridden = re.search(r'(?:local_path|git)_override\(\s*module_name\s*=\s*"ai_rules_flutter"', module)
         if used and not overridden and [int(n) for n in used[1].split(".")] < [int(n) for n in ANDROID_SINCE.split(".")]:
             missing = "Android apps need rules_flutter %s or later here, and MODULE.bazel names %s" % (ANDROID_SINCE, used[1])
     if not os.path.isdir(ANDROID + "/platforms"):
@@ -210,6 +213,8 @@ def build(args):
     no_android = android()
     rule = kind(label)
     apple = next((name for name in ("ios", "macos") if rule.startswith(name + "_")), None)
+    if apple and os.path.isdir("/opt/Xcode.app") and not os.path.isdir(DEVELOPER):
+        fail("the Xcode of the Mac is empty here. " + UNSEEN)
     if apple and not os.path.isdir(DEVELOPER):
         fail("no Xcode in the container: iOS and macOS apps need the Mac's. Install it, then `flutter-container stop`")
     if rule == "rdf_unsupported" and no_android:
@@ -222,7 +227,8 @@ def build(args):
     files = [os.path.join(root, f) for f in output("bazel", "cquery", *config, *QUIET, "--output=files", *args) if f]
     name = re.sub(r"[^\w.-]", "_", re.split("[:/]", label)[-1]).lstrip(".-") or "app"
     out = os.path.join(os.environ["FLUTTER_CONTAINER_PROJECT"], OUT)
-    new = out + "/new"
+    state = os.path.join(os.environ["FLUTTER_CONTAINER_PROJECT"], STATE)
+    new = state + "/new"
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(new)
     put(out + "/.gitignore", "*\n")
@@ -246,12 +252,15 @@ def build(args):
         shutil.rmtree(new)
         fail("%s is no app for iOS, Android, macOS or the web: `flutter-container bazel build` builds anything" % label)
     final = os.path.join(out, name)
-    shutil.rmtree(final, ignore_errors=True)
+    if os.path.isdir(final) and not os.path.islink(final):
+        shutil.rmtree(final)
+    elif os.path.lexists(final):
+        os.remove(final)
     os.rename(app, final)
     shutil.rmtree(new, ignore_errors=True)
     if about[0] == "web":
-        put(out + "/site", name + "\n")
-    put(out + "/app", "\n".join([about[0], name, *about[1:]]) + "\n")
+        put(state + "/site", name + "\n")
+    put(state + "/app", "\n".join([about[0], name, *about[1:]]) + "\n")
     print("flutter-container: built %s/%s" % (OUT, name))
     return 0
 
@@ -303,7 +312,7 @@ def application_id(apk):
 def app():
     """What the last build made: the system, the name, and for Android the application id and the APKs."""
     try:
-        with open(OUT + "/app") as f:
+        with open(STATE + "/app") as f:
             print(f.read(), end="")
     except OSError:
         fail("no app is built yet")
@@ -315,7 +324,7 @@ class Site(http.server.SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         try:
-            with open(OUT + "/site") as f:
+            with open(STATE + "/site") as f:
                 name = f.read().strip()
         except OSError:
             name = "none"
@@ -351,7 +360,7 @@ def serve():
 
 def storyboards():
     """One line for each storyboard that a build asked for: its key and its name."""
-    for path in sorted(glob.glob(OUT + "/storyboards/*/*")):
+    for path in sorted(glob.glob(STATE + "/storyboards/*/*")):
         if path.endswith((".storyboard", ".xib")):
             print("/".join(path.split("/")[-2:]))
     return 0

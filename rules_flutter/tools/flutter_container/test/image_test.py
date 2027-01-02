@@ -63,6 +63,8 @@ def main():
     image, sdk = sys.argv[1:]
     done = container(image, TEST, "python3", "-B", "mac_tool_test.py")
     check("the stand-ins for the commands of macOS", done.returncode == 0, done.stdout)
+    done = container(image, TEST, "python3", "-B", "container_test.py")
+    check("`container build` with any name of a target", done.returncode == 0, done.stdout)
     done = container(image, TEST, "container", "setup", "--test")
     check("a container without Xcode and Android SDK starts", done.returncode == 0, done.stdout)
     example = os.path.join(REPO, "examples/flutter_app")

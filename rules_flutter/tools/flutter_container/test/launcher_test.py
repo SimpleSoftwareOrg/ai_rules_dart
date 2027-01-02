@@ -1,5 +1,6 @@
 """Tests of `flutter-container` with stand-ins for the engine and the commands of macOS. Run: python3 -I launcher_test.py"""
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,8 +12,16 @@ FLAGS = "--minimum-deployment-target\n15.0\n--module\napp\n"
 COMMANDS = {
     "uname": 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac',
     "xcode-select": 'echo "$TEST/Xcode.app/Contents/Developer"',
-    "plutil": 'case "$2" in CFBundleIdentifier) cat "$4" ;; *) [ -e "$5" ] || [ -e "$4" ] && echo 27C47 ;; esac',
-    "codesign": r'''case "$*" in *--verify*) ;; *"-d "*) echo com.apple.security.app-sandbox ;; *) printf '%s\n' "$*" >> "$TEST/signed" ;; esac''',
+    # Property lists are lines of "key=value" here.
+    "plutil": r'''case "$1 $2" in
+  *app-sandbox) grep -q app-sandbox && echo true ;;
+  "-extract CFBundle"*) sed -n "s/^$2=//p" "$4" ;;
+  "-replace "*) sed "s/^$2=.*/$2=$4/" "$5" > "$5.new"; mv "$5.new" "$5" ;;
+  *) [ -e "$5" ] || [ -e "$4" ] && echo 27C47 ;;
+esac''',
+    "codesign": r'''case "$*" in *--verify*) ;; *"-d "*) cat "$TEST/entitlements" ;; *) printf '%s\n' "$*" >> "$TEST/signed" ;; esac''',
+    "xattr": 'if [ "$1" = -w ]; then shift 3; printf "+%s\\n" "$@"; else printf -- "-%s\\n" "$3"; fi >> "$TEST/marks"',
+    "nc": '[ -e "$TEST/adb runs" ]',
     "pkill": "exit 1",
     "open": 'printf "%s\\n" "$*" >> "$TEST/opened"',
     "sw_vers": "echo 26E1",
@@ -73,8 +82,8 @@ class LauncherTest(unittest.TestCase):
         return done
 
     def request(self, flags=FLAGS, line=KEY + "/A.storyboard\n"):
-        self.write("my project/build/flutter_container/storyboards/%s/A.storyboard" % KEY, "<document/>")
-        self.write("my project/build/flutter_container/storyboards/%s/flags" % KEY, flags)
+        self.write("my project/build/flutter_container/.state/storyboards/%s/A.storyboard" % KEY, "<document/>")
+        self.write("my project/build/flutter_container/.state/storyboards/%s/flags" % KEY, flags)
         self.write("list", line)
 
     def test_the_container_sees_the_project_and_xcode_only(self):
@@ -119,13 +128,23 @@ case "$1" in devices) printf 'List\\nemulator-5554\\tdevice\\n' ;; install*) shi
         self.assertEqual(self.read("opened"), "http://127.0.0.1:32768/\n")
         self.assertIn(" -p 127.0.0.1::7357 ", self.read("calls"))
 
-    def mac_app(self, name="a", id="com.example.a"):
-        app = "my project/build/flutter_container/%s.app/Contents/" % name
-        self.write(app + "Info.plist", id + "\n")
-        self.write(app + "MacOS/a", "")
-        self.write(app + "PlugIns/b.appex/Contents/Info.plist", "")
-        self.write(app + "Frameworks/c.framework/XPCServices/d.XPC/Contents/Info.plist", "")
-        self.write("app", "macos\n%s.app\n" % name)
+    def bundle(self, path, id, program="a"):
+        self.write(path + "/Contents/Info.plist", "CFBundleIdentifier=%s\nCFBundleExecutable=%s\n" % (id, program))
+        os.makedirs(os.path.join(self.dir, path, "Contents/MacOS"), exist_ok=True)
+        with open(os.path.join(self.dir, path, "Contents/MacOS/a"), "wb") as f:
+            f.write(b"\xcf\xfa\xed\xfe...")
+        return path + "/Contents/"
+
+    def mac_app(self, id="com.example.a"):
+        app = self.bundle("my project/build/flutter_container/a.app", id)
+        self.bundle(app + "PlugIns/b.appex", id + ".b")
+        self.bundle(app + "Frameworks/c.framework/XPCServices/d.XPC", id + ".d")
+        for name in ("Resources/run.command", "Frameworks/c.framework/c", "Resources/plain.bundle/x"):
+            os.chmod(self.write(app + name, "#!/bin/sh\n"), 0o755)
+        with open(os.path.join(self.dir, app, "Frameworks/e.dylib"), "wb") as f:
+            f.write(b"\xcf\xfa\xed\xfe...")
+        self.write("app", "macos\na.app\n")
+        self.write("entitlements", "app-sandbox")
         return app
 
     def test_macos(self):
@@ -134,25 +153,56 @@ case "$1" in devices) printf 'List\\nemulator-5554\\tdevice\\n' ;; install*) shi
         (copy,) = self.read("opened").split()
         self.assertTrue(copy.startswith(self.dir + "/home/Library/Caches/flutter-container/"), copy)
         signed = [line.split(" ") for line in self.read("signed").strip().split("\n")]
-        self.assertEqual([(os.path.basename(s[-1]), "--entitlements" in s) for s in sorted(signed, key=lambda s: s[-1])],
-                         [("a.app", True), ("c.framework", False), ("d.XPC", True), ("b.appex", True)])
+        self.assertEqual({(os.path.basename(s[-1]), "--entitlements" in s) for s in signed},
+                         {("a.app", True), ("c.framework", False), ("d.XPC", True), ("b.appex", True), ("e.dylib", False)})
         order = [os.path.basename(s[-1]) for s in signed]
         self.assertEqual(order[-1], "a.app")
         self.assertLess(order.index("d.XPC"), order.index("c.framework"))
         self.assertNotIn(self.project, self.read("signed"), "the container can change what is signed")
+        self.assertIn("=flutter-container.com.example.a.b\n", self.read(copy + "/Contents/PlugIns/b.appex/Contents/Info.plist"))
+        # Only what has the sandbox can be started, and the rest is marked as a download, but for libraries.
+        files = [os.path.join(d, f) for d, _, names in os.walk(copy) for f in names]
+        programs = {os.path.relpath(f, copy + "/Contents") for f in files if os.access(f, os.X_OK)}
+        self.assertEqual(programs, {"MacOS/a", "PlugIns/b.appex/Contents/MacOS/a", "Frameworks/c.framework/XPCServices/d.XPC/Contents/MacOS/a"})
+        marks = self.read("marks").strip().split("\n")
+        self.assertEqual({m[1:] for m in marks if m[0] == "+"}, set(files))
+        self.assertEqual({os.path.relpath(m[1:], copy + "/Contents") for m in marks if m[0] == "-"}, programs | {"Frameworks/e.dylib"})
+
+    def refuse_mac_app(self, refused, change, **about):
+        app = os.path.join(self.dir, self.mac_app(**about))
+        change(app)
+        self.launch("run", "//:a", refused=refused)
+        self.assertFalse(os.path.exists(self.dir + "/opened"))
+        shutil.rmtree(app)
 
     def test_strange_macos_apps_are_refused(self):
-        app = os.path.join(self.dir, self.mac_app(id="com.Apple.finder"))
-        self.launch("run", "//:a", refused="identifier of Apple")
-        self.mac_app(id="a; id")
-        self.launch("run", "//:a", refused="strange bundle identifier")
-        self.mac_app()
-        os.symlink("../../../../secret", app + "MacOS/link")
-        self.launch("run", "//:a", refused="leads out of it")
-        os.remove(app + "MacOS/link")
-        os.makedirs(app + "library/LaunchAgents")
-        self.launch("run", "//:a", refused="Contents/Library")
-        self.assertFalse(os.path.exists(self.dir + "/opened"))
+        self.refuse_mac_app("strange bundle identifier", lambda app: None, id="a; id")
+        self.refuse_mac_app("leads out of it", lambda app: os.symlink("../../../../secret", app + "MacOS/link"))
+        self.refuse_mac_app("Contents/Library", lambda app: os.makedirs(app + "library/LaunchAgents"))
+        self.refuse_mac_app("Contents/Library", lambda app: os.makedirs(app + "PlugIns/b.appex/Contents/Library"))
+        self.refuse_mac_app("no program of macOS", lambda app: self.write(self.bundle(app + "Resources/f.app", "a.f") + "MacOS/a", "#!/bin/sh\n"))
+        self.refuse_mac_app("no program of macOS", lambda app: self.bundle(app + "Resources/f.app", "a.f", "b"))
+        self.refuse_mac_app("strange program", lambda app: self.bundle(app + "Resources/f.app", "a.f", "../a"))
+        self.refuse_mac_app("no macOS app or extension", lambda app: os.makedirs(app + "Resources/f.app"))
+        self.refuse_mac_app("is not in the sandbox", lambda app: self.write("entitlements", ""))
+
+    def test_the_container_cannot_change_the_mac_s_tools(self):
+        sdk = self.sdk()
+        self.launch("test", "//...", refused="move it out", ANDROID_HOME=sdk, FLUTTER_CONTAINER_ROOT=self.dir)
+        os.rename(self.dir + "/Xcode.app", self.project + "/Xcode.app")
+        self.launch("test", "//...", refused="move it out", XCODE_APP=self.project + "/Xcode.app")
+        self.assertNotIn("run -d", self.read("calls"))
+
+    def test_the_server_of_adb_goes_as_it_came(self):
+        self.write("my project/build/flutter_container/a/a.apk", "a")
+        self.write("app", "android\na\ncom.example.a\na.apk\n")
+        sdk = self.sdk()
+        self.write("adb runs", "")
+        self.launch("run", "//:a", ANDROID_HOME=sdk)
+        self.assertNotIn("kill-server", self.read("adb"))
+        os.remove(self.dir + "/adb runs")
+        self.launch("run", "//:a", ANDROID_HOME=sdk)
+        self.assertEqual(self.read("adb").strip().split("\n")[-1], "kill-server")
 
     def test_without_xcode(self):
         os.remove(self.dir + "/Xcode.app/Contents/version.plist")
@@ -164,7 +214,7 @@ case "$1" in devices) printf 'List\\nemulator-5554\\tdevice\\n' ;; install*) shi
         self.request()
         self.launch("storyboards")
         self.assertEqual(self.read("my project/.flutter_container/storyboards/%s/A.storyboardc/Info.plist" % KEY), "made\n")
-        self.assertFalse(os.path.exists(self.project + "/build/flutter_container/storyboards/" + KEY))
+        self.assertFalse(os.path.exists(self.project + "/build/flutter_container/.state/storyboards/" + KEY))
         self.assertNotIn(self.project, self.read("xcrun"), "Xcode was given a path that the container can change")
 
     def test_storyboards_without_flags(self):

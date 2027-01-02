@@ -295,7 +295,7 @@ STORYBOARD_FLAGS = ("--minimum-deployment-target", "--target-device", "--module"
 def ibtool(args):
     """Takes what Apple's ibtool made on the Mac: no open tool compiles a storyboard.
 
-    Flutter's own two storyboards come with the image. Any other is left in build/flutter_container/storyboards, where
+    Flutter's own two storyboards come with the image. Any other is left in build/flutter_container/.state/storyboards, where
     `flutter-container storyboards` compiles it with Xcode, and is then found in .flutter_container/storyboards by the hash of
     its content and its flags: a changed storyboard is never built from an old result.
     """
@@ -332,7 +332,7 @@ def ibtool(args):
     if os.path.isfile(made):
         shutil.copyfile(made, out)
         return 0
-    wanted = os.path.join(project, "build/flutter_container/storyboards", key)
+    wanted = os.path.join(project, "build/flutter_container/.state/storyboards", key)
     os.makedirs(wanted, exist_ok=True)
     with open(os.path.join(wanted, name), "wb") as f:
         f.write(content)

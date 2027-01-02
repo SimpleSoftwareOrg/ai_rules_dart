@@ -93,8 +93,8 @@ class MacToolTest(unittest.TestCase):
         self.write("A.storyboard", "<document/>")
         os.mkdir("out")
         self.run_tool(*compile, "A.storyboard", refused="flutter-container storyboards")
-        (key,) = os.listdir("project/build/flutter_container/storyboards")
-        wanted = "project/build/flutter_container/storyboards/" + key
+        (key,) = os.listdir("project/build/flutter_container/.state/storyboards")
+        wanted = "project/build/flutter_container/.state/storyboards/" + key
         self.assertEqual(self.read(wanted + "/A.storyboard"), b"<document/>")
         self.assertEqual(self.read(wanted + "/flags").decode().split("\n")[:2], ["--minimum-deployment-target", "15.0"])
         # What the Mac makes of it is used, and for this content and these flags only.
