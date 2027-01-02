@@ -178,7 +178,7 @@ run_macos() {
   [ ! -d "$copy" ] || find "$copy" -type d -exec chmod u+rwx {} \;
   rm -rf "$copy"
   mkdir -p "$copy"
-  "$engine" exec -w "$project" "$name" tar -C build/flutter_container -cf - "./$app" </dev/null | tar -xf - -C "$copy"
+  "$engine" exec -w "$project" "$name" tar -C build/flutter_container -cf - "./$app" </dev/null | tar --no-mac-metadata --no-acls --no-xattrs --no-fflags -xf - -C "$copy"
   # First of all, so that no check below misses a folder that it cannot read.
   find "$copy" -type d -exec chmod u+rwx {} \;
   [ "$(ls -A "$copy")" = "$app" ] || die "the container sends something else than $app"
