@@ -98,16 +98,23 @@ typedef _Declarations = Map<String, _Declaration>;
 String _print(Node? node) {
   if (node == null) return '';
   String text = node.toText(_text);
-  if (!text.contains('({')) return text;
-  // The printer leaves out a flag that the kernel has for a field of a record.
-  _Required required = new _Required();
-  node.accept(required);
-  return '$text${required.flags}';
+  if (!text.contains('(')) return text;
+  _RecordFlags records = new _RecordFlags();
+  node.accept(records);
+  return '$text${records.flags}';
 }
 
-class _Required extends RecursiveVisitor {
+/// What the printer leaves out of the type of a record: whether it can be null,
+/// and a flag that the kernel has for each named field.
+class _RecordFlags extends RecursiveVisitor {
   final StringBuffer flags = new StringBuffer();
   final Set<Constant> _seen = new Set.identity();
+  @override
+  void visitRecordType(RecordType node) {
+    flags.write(node.declaredNullability.index);
+    super.visitRecordType(node);
+  }
+
   @override
   void visitNamedType(NamedType node) {
     flags.write(node.isRequired ? '!' : '?');
@@ -137,7 +144,8 @@ String _function(FunctionNode f) =>
     '(${f.positionalParameters.map(_parameter).join(', ')}'
     '/${f.requiredParameterCount}'
     '/${f.namedParameters.map(_parameter).join(', ')})'
-    '${f.redirectingFactoryTarget?.targetReference?.toStringInternal()}';
+    '${f.redirectingFactoryTarget?.targetReference?.toStringInternal()}'
+    '${f.redirectingFactoryTarget?.typeArguments?.map(_print)}';
 
 _Declarations _declarationsOf(Library library) {
   _Declarations result = {};
@@ -173,7 +181,8 @@ _Declarations _declarationsOf(Library library) {
     }
     for (Field f in fields) {
       result['${prefix}field.${f.name.text}'] = new _Declaration(
-        '${f.flags} ${_print(f.type)} '
+        // A `late final` field has a setter only without an initializer.
+        '${f.flags} ${f.hasSetter} ${_print(f.type)} '
         '${f.isConst ? _print(f.initializer) : ''}',
         f.name.text,
         cls: cls,

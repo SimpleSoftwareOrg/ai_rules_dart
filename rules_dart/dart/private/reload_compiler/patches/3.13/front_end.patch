@@ -32,15 +32,20 @@
        Set<Uri?> invalidatedUris = this._invalidatedUris.toSet();
        _invalidateNotKeptUserBuilders(invalidatedUris);
        ReusageResult? reusedResult = _computeReusedLibraries(
-@@ -532,6 +543,7 @@
+@@ -532,6 +543,12 @@
          currentKernelTarget.loader.libraries,
        );
        Map<Uri, Source> uriToSource = componentWithDill!.uriToSource;
 +      narrow.compiled(compiledLibraries);
++      for (Library library in compiledLibraries) {
++        // Also a library that was not there before: if its file was missing,
++        // the serializer may have kept the empty one that stood for it.
++        _incrementalSerializer?.invalidate(library.fileUri);
++      }
 
        _benchmarker
        // Coverage-ignore(suite): Not run.
-@@ -704,6 +716,10 @@
+@@ -704,6 +721,10 @@
      }
      nextGoodKernelTarget.loader.clearSourceLibraryBuilders();
      if (changed) {
@@ -51,7 +56,7 @@
        // We suppress finalization errors because they have already been
        // reported.
        _dillLoadedData!.buildOutlines(suppressFinalizationErrors: true);
-@@ -744,6 +760,19 @@
+@@ -744,6 +765,19 @@
          replacementNameSpaceMap = null;
        }
      }
@@ -71,7 +76,7 @@
      nextGoodKernelTarget.loader.referenceMap.clear();
      nextGoodKernelTarget.loader.hierarchyBuilder.clear();
      nextGoodKernelTarget.loader.membersBuilder.clear();
-@@ -935,7 +964,9 @@
+@@ -935,7 +969,9 @@
              .readAsEntryPoint(
                library.importUri,
                fileUri: library.fileUri,
@@ -82,7 +87,7 @@
              );
          rebuildBodiesMap[library] = newMainCompilationUnit;
        }
-@@ -1193,6 +1224,7 @@
+@@ -1193,6 +1229,7 @@
        );
        return null;
      }
@@ -90,7 +95,7 @@
      if (reusedResult.directlyInvalidated.isEmpty) {
        recorderForTesting?.recordAdvancedInvalidationResult(
          AdvancedInvalidationResult.noDirectlyInvalidated,
-@@ -1210,7 +1242,7 @@
+@@ -1210,7 +1247,7 @@
      // Figure out if the file(s) have changed outline, or we can just
      // rebuild the bodies.
      for (DillLibraryBuilder builder in reusedResult.directlyInvalidated) {
@@ -99,7 +104,7 @@
          assert(builder.library.problemsAsJson!.isNotEmpty);
          recorderForTesting?.recordAdvancedInvalidationResult(
            AdvancedInvalidationResult.problemsInLibrary,
-@@ -1261,7 +1293,12 @@
+@@ -1261,7 +1298,12 @@
              experimentalFeatures: experimentalFeatures,
            );
          }
@@ -113,7 +118,7 @@
            recorderForTesting?.recordAdvancedInvalidationResult(
              AdvancedInvalidationResult.outlineChange,
            );
-@@ -1293,7 +1330,8 @@
+@@ -1293,7 +1335,8 @@
              continue;
            }
            for (Supertype supertype in c.implementedTypes) {
@@ -123,7 +128,7 @@
                // This is probably a mixin from one of the libraries we want
                // to rebuild only the body of.
                // TODO(jensj): We can probably add this to the rebuildBodies
-@@ -1354,6 +1392,25 @@
+@@ -1354,6 +1397,25 @@
          }
        }
      }
