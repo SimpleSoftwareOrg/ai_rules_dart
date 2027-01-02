@@ -97,14 +97,7 @@ def _test_runner(ctx, packages, dart_sdk_info):
     return runner
 
 def _dart_web_test_impl(ctx):
-    toolchain = ctx.toolchains["//dart:toolchain_type"]
-    dart_sdk_info = toolchain.dart_sdk_info
-    workspace_name = ctx.workspace_name
-
     packages = collect_packages(ctx.attr.deps)
-    runner = _test_runner(ctx, packages, dart_sdk_info)
-    test_path = _test_path(ctx)
-
     bootstrap = ctx.actions.declare_file(ctx.label.name + ".browser_test.dart")
     ctx.actions.write(
         output = bootstrap,
@@ -123,9 +116,32 @@ def _dart_web_test_impl(ctx):
         packages,
         ["--enable-asserts"],
         precompiled,
-        test_path + ".browser_test.dart.js",
+        _test_path(ctx) + ".browser_test.dart.js",
         deferred_in_default_outputs = True,
     )
+    return web_test_providers(
+        ctx,
+        packages,
+        program_env = {"RULES_DART_TEST_PRECOMPILED": runfiles_path(precompiled, ctx.workspace_name)},
+        program_files = depset([precompiled]),
+    )
+
+def web_test_providers(ctx, packages, program_env, program_files):
+    """Declares the launcher of a compiled browser test and returns its providers.
+
+    Args:
+      ctx: The rule context, carrying `DART_WEB_TEST_RUN_ATTRS`.
+      packages: The `DartPackageInfo` records the test's compile resolves against.
+      program_env: The launcher's variable that names the compiled test.
+      program_files: The depset of files the test's page loads, for the runfiles.
+
+    Returns:
+      The list of providers of the test rule.
+    """
+    toolchain = ctx.toolchains["//dart:toolchain_type"]
+    dart_sdk_info = toolchain.dart_sdk_info
+    workspace_name = ctx.workspace_name
+    runner = _test_runner(ctx, packages, dart_sdk_info)
 
     chrome = ctx.files._chrome_headless_shell[0]
     fonts_conf = ctx.files._chrome_fonts_conf[0]
@@ -136,11 +152,10 @@ def _dart_web_test_impl(ctx):
         "RULES_DART_DART": runfiles_path(dart_sdk_info.dart, workspace_name),
         "RULES_DART_PACKAGE_ROOTS": runfiles_path(package_roots, workspace_name),
         "RULES_DART_TEST_MAIN": runfiles_path(ctx.file.main, workspace_name),
-        "RULES_DART_TEST_PATH": test_path,
+        "RULES_DART_TEST_PATH": _test_path(ctx),
         "RULES_DART_TEST_PLATFORM": "chrome",
-        "RULES_DART_TEST_PRECOMPILED": runfiles_path(precompiled, workspace_name),
         "RULES_DART_TEST_RUNNER": runfiles_path(runner, workspace_name),
-    }
+    } | program_env
     if ctx.file.pubspec:
         env["RULES_DART_TEST_PROJECT_DIR"] = _project_dir(ctx)
     for key, value in ctx.attr.env.items():
@@ -155,7 +170,6 @@ def _dart_web_test_impl(ctx):
 
     runfiles = ctx.runfiles(
         files = [
-            precompiled,
             runner,
             package_roots,
             ctx.file.main,
@@ -164,6 +178,7 @@ def _dart_web_test_impl(ctx):
         ] + ctx.files.data + ctx.files.pubspec + ctx.files._chrome_all_files,
         transitive_files = depset(
             transitive = [
+                program_files,
                 dart_sdk_info.runtime_files,
                 collect_transitive_resources(ctx.attr.deps),
                 collect_transitive_package_files(ctx.attr.deps),
@@ -180,7 +195,7 @@ def _dart_web_test_impl(ctx):
         dart_analyzable_info(deps = ctx.attr.deps, srcs = [ctx.file.main] + ctx.files.srcs),
     ]
 
-_DART_WEB_TEST_ATTRS = {
+DART_WEB_TEST_RUN_ATTRS = {
     "main": attr.label(
         doc = "The Dart test file to run in the browser. Must contain a top-level `main()` function and use `package:test`.",
         mandatory = True,
@@ -197,9 +212,6 @@ _DART_WEB_TEST_ATTRS = {
     "data": attr.label_list(
         doc = "Additional files added to the test's runfiles.",
         allow_files = True,
-    ),
-    "defines": attr.string_list(
-        doc = "Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag on the build-time dart2js compile, so `String.fromEnvironment` resolves to it.",
     ),
     "env": attr.string_dict(
         doc = "Environment variables set when the test runs. Values expand `$(rlocationpath ...)` and the other location functions for labels in `data`.",
@@ -228,13 +240,19 @@ _DART_WEB_TEST_ATTRS = {
         executable = True,
         cfg = "exec",
     ),
+} | WINDOWS_CONSTRAINT_ATTR
+
+_DART_WEB_TEST_ATTRS = DART_WEB_TEST_RUN_ATTRS | {
+    "defines": attr.string_list(
+        doc = "Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag on the build-time dart2js compile, so `String.fromEnvironment` resolves to it.",
+    ),
     "_web_compile_tool": attr.label(
         doc = "Executable compiling the test to JavaScript. Defaults to `//dart/private/tools:web_compile_runner`.",
         default = Label("//dart/private/tools:web_compile_runner"),
         executable = True,
         cfg = "exec",
     ),
-} | EXTRA_DART_DEFINES_ATTR | WINDOWS_CONSTRAINT_ATTR
+} | EXTRA_DART_DEFINES_ATTR
 
 _DART_WEB_TEST_DOC = (
     "Compiles a `package:test` suite to JavaScript with dart2js and runs it in " +
