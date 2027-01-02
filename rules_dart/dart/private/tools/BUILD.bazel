@@ -981,6 +981,7 @@ filegroup(
         "module_prebuilt.dart",
         "module_uri_cache.dart",
         "package_config.dart",
+        "web_module.dart",
     ],
     visibility = ["//visibility:public"],
 )

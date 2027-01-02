@@ -856,7 +856,7 @@ A `struct(koutline, root, keys, shards, files, inputs)` for
 ```starlark
 load("@rules_dart//dart:utils.bzl", "dep_kernels_or_none")
 
-dep_kernels_or_none(deps)
+dep_kernels_or_none(deps, module_info = None)
 ```
 
 The `DartKernelInfo` of each dependency, or None if any lacks one.
@@ -866,6 +866,7 @@ The `DartKernelInfo` of each dependency, or None if any lacks one.
 | Parameter | Required | Default | Description |
 | --- | --- | --- | --- |
 | `deps` | Yes | — | The `deps` attribute's targets. |
+| `module_info` | No | `None` | Experimental. The provider whose `kernel_info` is the module, such as `DartWebModuleInfo`; None for the dependency's own `DartKernelInfo`. |
 
 ### Returns
 
@@ -1819,7 +1820,7 @@ A `DartKernelInfo`.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "library_kernel_options")
 
-library_kernel_options(opaque, rule_deps = None, unused_inputs = False, non_standalone = False, test_vm = False, env_keys = ["*"])
+library_kernel_options(opaque, rule_deps = None, unused_inputs = False, non_standalone = False, test_vm = False, env_keys = ["*"], module_info = None)
 ```
 
 How `library_kernel_info()` reaches the module's dependencies.
@@ -1834,6 +1835,7 @@ How `library_kernel_info()` reaches the module's dependencies.
 | `non_standalone` | No | `False` | True when the target carries the `no-dart-analyze` tag. The aspect computes this from its host; the rule passes nothing. |
 | `test_vm` | No | `False` | Unused; kept for compatibility after `//dart:test_module_aspect` was removed. |
 | `env_keys` | No | `["*"]` | Experimental. Declared `env_keys` of the library (`["*"]` when unchecked). |
+| `module_info` | No | `None` | Experimental. The provider that carries the modules of this target, when they are not a dependency's `DartKernelInfo` and `DartKernelCycleInfo`: one with `kernel_info` and `has_cross`, as `DartWebModuleInfo`. |
 
 ### Returns
 
@@ -1983,7 +1985,7 @@ provides one, or None.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "modular_executable_tools")
 
-modular_executable_tools(ctx, own_files, own_record, kernel_mode, resolved_assets = [], compile_flags = [], target_sdk = None, closure = None, own_defines = [], aot_link = False)
+modular_executable_tools(ctx, own_files, own_record, kernel_mode, resolved_assets = [], compile_flags = [], target_sdk = None, closure = None, own_defines = [], aot_link = False, module_info = None)
 ```
 
 The tools an executable compiles its entry module with, or None when it compiles from sources.
@@ -2008,6 +2010,7 @@ program another way. The caller compiles with `modular_executable_kernel`.
 | `closure` | No | `None` | Optional `executable_package`'s `closure`: the closure's records as a depset and the index of their owners, set only when the closure is clean (see `clean_closure`). Its records are then one per name with one root each, so they are consistent without a walk, and `modular_executable_kernel` takes `packages = None`. |
 | `own_defines` | No | `[]` | Defines of the executable that its `deps` edge does NOT carry as configuration. No module took them, so any fails the build. The built-in rules pass none: their `deps` edge sets `executable_defines_transition`, and they hand their `defines` to `modular_executable_kernel` instead. A custom rule does the same. |
 | `aot_link` | No | `False` | Whether this is an `exe`, `aot-snapshot` or `jit-snapshot` binary that opted into linking its modules (`link_modules`). That is a release path: a shape it cannot link (code assets, `dart_compile_flags`, any reason above) takes the program's sources instead, and this returns None. |
+| `module_info` | No | `None` | Experimental. The provider that carries the dependencies' modules, as `dep_kernels_or_none` takes it; None for `DartKernelInfo`. |
 
 ### Returns
 
