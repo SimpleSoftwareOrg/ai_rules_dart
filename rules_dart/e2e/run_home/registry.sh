@@ -84,6 +84,8 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart/private:analyzer_summary_tool||caller-home|nonzero'
   '@rules_dart//dart:import_check||caller-home|nonzero'
   '@rules_dart//dart:kernel_link||caller-home|nonzero'
+  # the script of compiled web modules, for rules_flutter's debug web applications
+  '@rules_dart//dart/internal:web_module_page_tool||caller-home|nonzero'
   # the AOT snapshot tools' sources, for rules_flutter's prebuilt set
   '@rules_dart//dart/private/tools:analyzer_summary_source||caller-home|nonzero'
   '@rules_dart//dart/private/tools:compile_wrapper_source||caller-home|nonzero'
