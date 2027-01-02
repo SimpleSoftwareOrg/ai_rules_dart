@@ -23,6 +23,7 @@ COMMANDS = {
 esac''',
     "codesign": r'''case "$*" in *--verify*) ;; *-dv*) sed -n 's/^CFBundleIdentifier=/Identifier=/p' "${2%/Contents/MacOS/*}/Contents/Info.plist" ;; *"-d "*) cat "$TEST/entitlements" ;; *) printf '%s\n' "$*" >> "$TEST/signed" ;; esac''',
     "xattr": '[ "$1" = -w ] && shift 3 && printf "%s\\n" "$@" >> "$TEST/marks"',
+    "bsdtar": 'while [ "${1#--no-}" != "$1" ]; do shift; done; tar "$@"',
     "nc": '[ -e "$TEST/adb runs" ]',
     "pkill": "exit 1",
     "open": 'printf "%s\\n" "$*" >> "$TEST/opened"',
