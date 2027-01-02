@@ -428,7 +428,7 @@ def _dart_toolchain_impl(ctx):
         # `--target dartdevc`: what its modules compile against, None when no web module can be compiled.
         module_compiler_web_platform = full_sdk_files.web_platform if module_compiler_abi >= 6 else None,
         # `--fixup-note` and `--shared-outline`; the `kernel_link` of every rules_dart that sets this field takes
-        # `--shared-module`, and its `web_module_page_tool` takes `--shared`.
+        # `--shared-module`, its `web_module_page_tool` `--shared`, and its `write_web_modules_spec` `shared_modules`.
         module_compiler_fixup_note = module_compiler_abi >= 7,
         template_variables = template_variables,
         default = default,

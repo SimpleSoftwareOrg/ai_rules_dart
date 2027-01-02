@@ -394,14 +394,13 @@ class KernelLinkCache {
     Map<String, Uint8List>? inputs,
   ) {
     if (_lookupDigest('$dir/index.json', inputs) != null) return null;
-    final note = File('$dir/$sameNoteName');
-    if (!note.existsSync()) return null;
-    return SharedDirectory(
-      dir,
-      shared,
-      utf8.decode(note.readAsBytesSync(), allowMalformed: true),
-    );
+    final Uint8List? digest = _lookupDigest('$dir/$sameNoteName', inputs);
+    return _notes.of(dir, shared, digest, arrival);
   }
+
+  late final SharedNotes _notes = SharedNotes(
+    most: maxCacheBytes > 0 ? 8192 : 0,
+  );
 
   /// The contents of the kernels' file [path] of [directory], which has to be
   /// the one the note means.

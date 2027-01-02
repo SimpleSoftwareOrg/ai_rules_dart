@@ -138,6 +138,48 @@ def _old_sdk_refused_impl(ctx):
 
 _old_sdk_refused_test = analysistest.make(_old_sdk_refused_impl, expect_failure = True)
 
+def _spec_impl(ctx):
+    env = unittest.begin(ctx)
+    lines = []
+
+    def _add_all(items, map_each, **_kw):
+        for item in items.to_list():
+            line = map_each(item)
+            lines.extend(line if type(line) == "list" else [line])
+
+    fake_ctx = struct(
+        label = Label("//a:a"),
+        actions = struct(
+            declare_file = lambda name: struct(short_path = name),
+            args = lambda: struct(
+                set_param_file_format = lambda *_a: None,
+                add = lambda line: lines.append(line),
+                add_all = _add_all,
+            ),
+            write = lambda **_kw: None,
+        ),
+    )
+    sdk = DartWebModuleSdkInfo(
+        module_loader = struct(short_path = "loader"),
+        dart_sdk = struct(short_path = "sdk"),
+        dart_sdk_map = struct(short_path = "map"),
+        stack_trace_mapper = struct(short_path = "mapper"),
+        missing = None,
+    )
+    module, shared = struct(short_path = "a.flavour/b"), struct(short_path = "b")
+    plain = write_web_modules_spec(fake_ctx, "a:a", depset([module]), sdk)
+    asserts.equals(env, "module=a.flavour/b", lines[-1])
+    asserts.false(env, shared in plain.files.to_list())
+    noted = write_web_modules_spec(fake_ctx, "a:a", depset([module]), sdk, shared_modules = struct(
+        pairs = depset([struct(module = module, shared_module = shared)]),
+        files = depset([shared]),
+    ))
+    asserts.equals(env, ["module=a.flavour/b", "noted=a.flavour/b", "shared=b"], lines[-3:])
+    asserts.true(env, shared in noted.files.to_list(), "the shared module is in the runfiles")
+    return unittest.end(env)
+
+_spec_test = unittest.make(_spec_impl)
+
 def _resolve_impl(ctx):
     env = unittest.begin(ctx)
     for compiler, setting, mode, want in [
@@ -222,12 +264,14 @@ def web_test_compiler_test_suite(name):
         target_under_test = ":" + name + "_old_sdk",
     )
     _resolve_test(name = name + "_resolve_test")
+    _spec_test(name = name + "_spec_test")
     native.test_suite(
         name = name,
         tests = [":%s_%s_test" % (name, case) for case in cases] + [
             ":" + name + "_old_sdk_test",
             ":" + name + "_refused_test",
             ":" + name + "_resolve_test",
+            ":" + name + "_spec_test",
             ":" + name + "_same_configuration_test",
         ],
     )

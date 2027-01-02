@@ -119,7 +119,10 @@ web_module_sdk = rule(
 def _module_line(module):
     return "module=" + module.short_path
 
-def write_web_modules_spec(ctx, entry, modules, sdk, native_non_null_asserts = False):
+def _noted_lines(pair):
+    return ["noted=" + pair.module.short_path, "shared=" + pair.shared_module.short_path]
+
+def write_web_modules_spec(ctx, entry, modules, sdk, native_non_null_asserts = False, shared_modules = None):
     """Writes what a test's launcher makes the page of a web module program from.
 
     The launcher, not an action, writes the page part: an action would take
@@ -132,6 +135,9 @@ def write_web_modules_spec(ctx, entry, modules, sdk, native_non_null_asserts = F
       sdk: The `DartWebModuleSdkInfo` of the SDK that the page runs on.
       native_non_null_asserts: Whether the SDK checks that browser APIs typed
         as non-nullable return no null.
+      shared_modules: The shared modules beside those of `modules` that a
+        fix-up may have written as notes of them, as `kernel_link_action`
+        takes them, or None.
 
     Returns:
       `struct(spec, files)`: the `<name>.web_modules` File and the depset of
@@ -150,11 +156,13 @@ def write_web_modules_spec(ctx, entry, modules, sdk, native_non_null_asserts = F
     if native_non_null_asserts:
         lines.add("native_non_null_asserts=true")
     lines.add_all(modules, map_each = _module_line, expand_directories = False)
+    if shared_modules != None:
+        lines.add_all(shared_modules.pairs, map_each = _noted_lines)
     ctx.actions.write(output = spec, content = lines)
     return struct(
         spec = spec,
         files = depset(
             [sdk.module_loader, sdk.dart_sdk, sdk.dart_sdk_map, sdk.stack_trace_mapper],
-            transitive = [modules],
+            transitive = [modules] + ([shared_modules.files] if shared_modules != None else []),
         ),
     )

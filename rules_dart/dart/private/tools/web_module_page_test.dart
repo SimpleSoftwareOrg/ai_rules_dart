@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import 'lib/same_note.dart';
+import 'lib/worker_protocol.dart';
 import 'test_runner_web_modules.dart';
 import 'web_module_page.dart';
 import 'web_module_page_tool.dart';
@@ -12,6 +17,23 @@ const WebModuleSdk _sdk = (
   dartSdk: 'sdk/dart_sdk.js',
   stackTraceMapper: 'sdk/dart_stack_trace_mapper.js',
 );
+
+/// The frame of a request of Bazel's with [args].
+Uint8List _request(List<String> args) {
+  final body = WorkerWriter();
+  for (final arg in args) {
+    final Uint8List bytes = utf8.encode(arg);
+    body
+      ..varint((1 << 3) | 2)
+      ..varint(bytes.length)
+      ..raw(bytes);
+  }
+  final Uint8List payload = body.takeBytes();
+  return (WorkerWriter()
+        ..varint(payload.length)
+        ..raw(payload))
+      .takeBytes();
+}
 
 /// A module of one file, `<name>.js`, whose libraries all have [imports].
 WebModule _module(
@@ -47,6 +69,260 @@ void main() {
   group('joined scripts', _joinTests);
   group('a group of tests', _groupTests);
   group('writeWebModulePage', _toolTests);
+  group('a module that is a note of the shared one', _noteTests);
+}
+
+void _noteTests() {
+  late Directory root;
+  String at(String path) => '${root.path}/$path';
+  void write(String path, String text) => File(at(path))
+    ..createSync(recursive: true)
+    ..writeAsStringSync(text);
+
+  /// Makes [dir] a note of [shared].
+  void note(String dir, String shared) => write(
+    '$dir/$sameNoteName',
+    sameNoteText({
+      for (final FileSystemEntity file in Directory(at(shared)).listSync())
+        file.uri.pathSegments.last: notedFileOf(
+          File(file.path).readAsBytesSync(),
+        ),
+    }),
+  );
+
+  // `b` is the same in two flavours, `a` is not.
+  setUp(() {
+    root = Directory(
+      Platform.environment['TEST_TMPDIR'] ?? Directory.systemTemp.path,
+    ).createTempSync('web_module_note');
+    for (final file in ['loader.js', 'sdk.js', 'sdk.js.map', 'mapper.js']) {
+      write(file, file);
+    }
+    write(
+      'shared/b/index.json',
+      '{"files": [{"path": "0.js", "libraries": {"b:b": []}},'
+          ' {"path": "1.js", "libraries": {"b:unused": []}}]}',
+    );
+    for (final file in ['0.js', '1.js']) {
+      write('shared/b/$file', 'dartDevEmbedder.defineLibrary("$file");\n');
+      write('shared/b/$file.map', '{}');
+    }
+    for (final flavour in ['one', 'two']) {
+      note('$flavour/b', 'shared/b');
+      write(
+        '$flavour/a/index.json',
+        '{"files": [{"path": "0.js", "libraries": {"a:a": ["b:b"]}}]}',
+      );
+      write('$flavour/a/0.js', 'dartDevEmbedder.defineLibrary("$flavour");\n');
+    }
+  });
+  tearDown(() => root.deleteSync(recursive: true));
+
+  List<String> pageArgs() => [
+    '--output=${at('out.js')}',
+    '--entry=a:a',
+    '--module-loader=loader.js',
+    '--dart-sdk=sdk.js',
+    '--stack-trace-mapper=mapper.js',
+    '--module=${at('one/b')}=modules/one/b',
+    '--shared=${at('shared/b')}=modules/shared/b',
+    '--module=${at('one/a')}=modules/one/a',
+    '--shared=${at('shared/a')}=modules/shared/a',
+  ];
+
+  (int, String) page([NotedFiles? files]) {
+    final err = StringBuffer();
+    final int code = writeWebModulePage(pageArgs(), errSink: err, files: files);
+    return (code, '$err');
+  }
+
+  /// Each file below the root, with its digest as Bazel sends it.
+  Map<String, Uint8List> inputs() => {
+    for (final FileSystemEntity file in root.listSync(recursive: true))
+      if (file is File)
+        at(
+          file.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
+        ): ascii.encode(
+          [
+            for (final int byte in sha256Of(file.readAsBytesSync()))
+              byte.toRadixString(16).padLeft(2, '0'),
+          ].join(),
+        ),
+  };
+
+  WebModulesSpec spec(String flavour) => parseWebModulesSpec([
+    'entry=a:a',
+    'module_loader=loader.js',
+    'dart_sdk=sdk.js',
+    'dart_sdk_map=sdk.js.map',
+    'stack_trace_mapper=mapper.js',
+    'module=$flavour/b',
+    'module=$flavour/a',
+    for (final name in ['b', 'a']) ...[
+      'noted=$flavour/$name',
+      'shared=shared/$name',
+    ],
+  ]);
+
+  Map<String, dynamic> layOut(List<String> flavours, {bool join = true}) {
+    final served = join ? 'served' : 'served_apart';
+    layOutWebModuleGroup(
+      tests: [
+        for (final flavour in flavours)
+          (testPath: '${flavour}_test.dart', spec: spec(flavour)),
+      ],
+      directory: Directory(at(served)),
+      locate: at,
+      join: join,
+    );
+    return _configOf(
+      File(at('$served/${flavours.last}_test.dart.browser_test.dart.js'))
+          .readAsStringSync(),
+    );
+  }
+
+  test('is loaded from the shared one by the page', () {
+    expect(page(), (0, ''));
+    expect(_configOf(File(at('out.js')).readAsStringSync())['files'], [
+      'modules/shared/b/0.js',
+      'modules/one/a/0.js',
+    ]);
+  });
+
+  test('is loaded from the shared one by a browser test', () {
+    final Map<String, dynamic> config = layOut(['one']);
+    expect(config['files'], ['modules/shared/b/0.js', 'modules/one/a/0.js']);
+    expect(
+      File(at('served/joined/deps.js')).readAsStringSync(),
+      contains('0.js'),
+    );
+    expect(File(at('served/modules/shared/b/0.js.map')).existsSync(), isTrue);
+  });
+
+  test('is one module for two tests in one browser, which are then joined', () {
+    final Map<String, dynamic> config = layOut(['one', 'two']);
+    expect(config['files'], ['modules/shared/b/0.js', 'modules/two/a/0.js']);
+    expect(config['joined'], hasLength(2));
+  });
+
+  for (final MapEntry(key: fault, value: damage) in {
+    'is missing': () => Directory(at('shared/b')).deleteSync(recursive: true),
+    'has another index': () => write(
+      'shared/b/index.json',
+      '{"files": [{"path": "0.js", "libraries": {"b:b": ["dart:io"]}}]}',
+    ),
+    'lacks a file': () => File(at('shared/b/0.js')).deleteSync(),
+    'has other code of the same length': () =>
+        write('shared/b/0.js', 'dartDevEmbedder.defineLibrary("9.js");\n'),
+    'lacks a source map': () => File(at('shared/b/0.js.map')).deleteSync(),
+    'has another source map': () => write('shared/b/0.js.map', '{"a": 1}'),
+  }.entries) {
+    test('fails when the shared one $fault, and names both', () {
+      damage();
+      final Matcher both = allOf(
+        contains('one/b/$sameNoteName'),
+        contains('shared/b'),
+      );
+      final (int code, String err) = page();
+      expect(code, 1);
+      expect(err, both);
+      expect(File(at('out.js')).existsSync(), isFalse);
+      for (final join in [true, false]) {
+        expect(() => layOut(['one'], join: join), _pageFault(both));
+      }
+    });
+  }
+
+  test('is read once for each digest by a worker', () {
+    final files = NotedFiles()..inputs = inputs();
+    expect(page(files), (0, ''));
+    final Map<String, Uint8List> before = files.inputs;
+    File(at('shared/b/0.js')).deleteSync();
+    expect(page(files), (0, ''), reason: 'the digest is the same');
+    files.inputs = {...before}..remove('${at('shared/b')}/0.js');
+    expect(page(files).$1, 1, reason: 'there is no digest');
+  });
+
+  test('a worker answers what a program of its own does', () {
+    final random = Random(2063);
+    final kept = NotedFiles();
+    final codes = <int>{};
+    for (var step = 0; step < 120; step++) {
+      final file = '${random.nextInt(2)}.js';
+      switch (random.nextInt(4)) {
+        case 0: // An edit, which the note may not know of yet.
+          write('shared/b/$file', 'dartDevEmbedder.x(${random.nextInt(3)});\n');
+        case 1:
+          write('shared/b/$file.map', '{}' * (1 + random.nextInt(2)));
+        case 2:
+          final gone = File(at('shared/b/$file'));
+          if (gone.existsSync() && random.nextInt(4) == 0) gone.deleteSync();
+        default:
+          note('one/b', 'shared/b');
+      }
+      final out = File(at('out.js'));
+      (int, String, String?) run([NotedFiles? files]) {
+        if (out.existsSync()) out.deleteSync();
+        final (int code, String err) = page(files);
+        return (code, err, out.existsSync() ? out.readAsStringSync() : null);
+      }
+
+      final (int, String, String?) fresh = run();
+      kept.inputs = inputs();
+      expect(run(kept), fresh, reason: 'step $step');
+      codes.add(fresh.$1);
+    }
+    expect(codes, {0, 1}, reason: 'the series has both');
+  });
+
+  test('the worker answers a page and a fault', () async {
+    final requests = StreamController<List<int>>();
+    final answers = StreamController<List<int>>();
+    final sink = IOSink(answers);
+    final Future<void> served = servePages(
+      input: requests.stream,
+      output: sink,
+    );
+    final StreamIterator<Uint8List> frames = StreamIterator(
+      WorkerFrames(answers.stream),
+    );
+    Future<String> ask(List<String> args) async {
+      requests.add(_request(args));
+      expect(await frames.moveNext(), isTrue);
+      return utf8.decode(frames.current, allowMalformed: true);
+    }
+
+    await ask(pageArgs());
+    expect(_configOf(File(at('out.js')).readAsStringSync())['files'], [
+      'modules/shared/b/0.js',
+      'modules/one/a/0.js',
+    ]);
+    File(at('shared/b/0.js')).deleteSync();
+    expect(await ask(pageArgs()), contains('one/b/$sameNoteName'));
+    await requests.close();
+    await served;
+    await frames.cancel();
+    await sink.close();
+    await answers.close();
+  });
+
+  test('fails when one of two tests means another shared one', () {
+    write('two/b/$sameNoteName', sameNoteText({}));
+    expect(
+      () => layOut(['one', 'two']),
+      _pageFault(contains('two/b/$sameNoteName')),
+    );
+  });
+
+  test('--shared needs a module before it', () {
+    final err = StringBuffer();
+    expect(writeWebModulePage(['--shared=b=b'], errSink: err), 64);
+    expect('$err', contains('--shared comes after its --module'));
+  });
+
+  test('a shared line needs its noted line', () {
+    expect(() => parseWebModulesSpec(['shared=b']), throwsFormatException);
+  });
 }
 
 void _filesOfProgramTests() {

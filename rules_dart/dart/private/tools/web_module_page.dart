@@ -12,8 +12,15 @@
 // The module loader links libraries by name when they are first used, so a
 // library that no file defines would fail in the middle of the program. It is
 // reported here instead, before the page starts.
+//
+// A module that a flavour did not change can be a note that it is the same as
+// the shared one (`lib/same_note.dart`). The page then loads the files of the
+// shared one, which have to be those the note means.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'lib/same_note.dart';
 
 /// How many scripts the page asks for at the same time.
 ///
@@ -34,36 +41,97 @@ class WebModulePageException implements Exception {
 
 /// One JavaScript file of a [WebModule].
 class WebModuleFile {
-  WebModuleFile({required this.url, required this.libraries});
+  WebModuleFile({
+    required this.url,
+    required this.libraries,
+    this.path = '',
+    this.notes = const [],
+  });
 
   /// Where the page finds the file, relative to the page's root.
   final String url;
 
   /// The URI of each library the file defines, with those it imports.
   final Map<String, List<String>> libraries;
+
+  /// Where the file is in its module.
+  final String path;
+
+  /// The [WebModule.notes] of its module.
+  final List<SharedDirectory> notes;
+
+  /// Checks that the file is the one that each note means. Its source map has to
+  /// be there and as long as it was: a page with another one only shows other
+  /// lines. A worker gives the same [read] for each request.
+  void check(NotedFiles read) => _inPage(() {
+    if (notes.isEmpty) return;
+    final NotedFile? found = read.at('${notes.first.shared}/$path');
+    for (final SharedDirectory note in notes) {
+      note
+        ..check(path, found)
+        ..checkLength('$path.map');
+    }
+  });
 }
+
+/// What [check] returns. A note that does not go with its shared directory is a
+/// fault of the page.
+T _inPage<T>(T Function() check) {
+  try {
+    return check();
+  } on SharedDirectoryException catch (e) {
+    throw WebModulePageException(e.message);
+  }
+}
+
+/// The note in [directory], a module that a flavour may not have changed, which
+/// means the module in [shared]; null when [directory] holds the module itself.
+///
+/// A worker gives the same [read] for each request.
+SharedDirectory? webModuleNote(
+  String directory,
+  String shared,
+  NotedFiles read,
+) => _inPage(() => read.noteOf(directory, shared));
 
 /// One module directory, read from its `index.json`.
 class WebModule {
-  WebModule({required this.name, required this.files});
+  WebModule({required this.name, required this.files, this.notes = const []});
 
   /// Reads the `index.json` of [directory], which the page finds at [url].
+  ///
+  /// The [notes] are those that mean [directory], whose index has to be the one
+  /// that they list. Its other files are checked when they are read
+  /// ([WebModuleFile.check]).
   factory WebModule.read(
     String directory, {
     required String name,
     required String url,
+    List<SharedDirectory> notes = const [],
   }) {
     final index = File('$directory/index.json');
     final String text;
     try {
-      text = index.readAsStringSync();
+      if (notes.isEmpty) {
+        text = index.readAsStringSync();
+      } else {
+        final Uint8List bytes = index.readAsBytesSync();
+        final NotedFile found = notedFileOf(bytes);
+        _inPage(() {
+          for (final note in notes) {
+            note.check('index.json', found);
+          }
+        });
+        text = utf8.decode(bytes, allowMalformed: true);
+      }
     } on FileSystemException catch (e) {
+      _inPage(() => notes.firstOrNull?.check('index.json', null));
       throw WebModulePageException(
         'cannot read the index of web module $name: ${e.message} '
         '(${index.path})',
       );
     }
-    return WebModule.parse(text, name: name, url: url);
+    return WebModule.parse(text, name: name, url: url, notes: notes);
   }
 
   /// Parses [text], the `index.json` of the module [name].
@@ -71,6 +139,7 @@ class WebModule {
     String text, {
     required String name,
     required String url,
+    List<SharedDirectory> notes = const [],
   }) {
     Never malformed(String what) => throw WebModulePageException(
       'the index.json of web module $name is malformed: $what',
@@ -95,6 +164,8 @@ class WebModule {
       result.add(
         WebModuleFile(
           url: '$url/$path',
+          path: path,
+          notes: notes,
           libraries: {
             for (final MapEntry(key: library, value: imports)
                 in libraries.entries)
@@ -109,7 +180,7 @@ class WebModule {
         ),
       );
     }
-    return WebModule(name: name, files: result);
+    return WebModule(name: name, files: result, notes: notes);
   }
 
   /// The name that messages call the module by.
@@ -117,6 +188,9 @@ class WebModule {
 
   /// The module's files, in the order of its index.
   final List<WebModuleFile> files;
+
+  /// The notes that led to the module.
+  final List<SharedDirectory> notes;
 }
 
 /// The SDK files a page loads before its modules, relative to the page's root.

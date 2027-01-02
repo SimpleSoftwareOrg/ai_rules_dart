@@ -6,14 +6,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'lib/same_note.dart';
 import 'web_module_page.dart';
 
 /// The program of a browser test, as `<name>.web_modules` lists it.
 ///
-/// Every file and directory is a `short_path`.
+/// Every file and directory is a `short_path`. `shared` has, for each module
+/// that a flavour fixed up, the shared one it may be a note of.
 typedef WebModulesSpec = ({
   String entry,
   List<String> modules,
+  Map<String, String> shared,
   String moduleLoader,
   String dartSdk,
   String dartSdkMap,
@@ -25,6 +28,8 @@ typedef WebModulesSpec = ({
 WebModulesSpec parseWebModulesSpec(List<String> lines) {
   final single = <String, String>{};
   final modules = <String>[];
+  final shared = <String, String>{};
+  String? noted;
   for (final line in lines) {
     if (line.isEmpty) continue;
     final int cut = line.indexOf('=');
@@ -33,6 +38,12 @@ WebModulesSpec parseWebModulesSpec(List<String> lines) {
     final String value = line.substring(cut + 1);
     if (key == 'module') {
       modules.add(value);
+    } else if (key == 'noted') {
+      noted = value;
+    } else if (key == 'shared') {
+      shared[noted ?? (throw const FormatException('no "noted=" before'))] =
+          value;
+      noted = null;
     } else {
       single[key] = value;
     }
@@ -42,6 +53,7 @@ WebModulesSpec parseWebModulesSpec(List<String> lines) {
   return (
     entry: required('entry'),
     modules: modules,
+    shared: shared,
     moduleLoader: required('module_loader'),
     dartSdk: required('dart_sdk'),
     dartSdkMap: required('dart_sdk_map'),
@@ -93,12 +105,33 @@ void layOutWebModuleGroup({
   required String Function(String shortPath) locate,
   bool join = true,
 }) {
-  final read = <String, WebModule>{};
-  for (final String path in {for (final test in tests) ...test.spec.modules}) {
-    final url = 'modules/${_withoutUp(path)}';
-    read[path] = WebModule.read(locate(path), name: path, url: url);
-    _linkOrCopy(locate(path), '${directory.path}/$url');
+  // Where each module is, which is the shared one for a note of it. What is a
+  // note of the same module in two tests is then one module.
+  final checked = NotedFiles();
+  final places = <String, String>{};
+  final notes = <String, List<SharedDirectory>>{};
+  for (final test in tests) {
+    for (final String path in test.spec.modules) {
+      if (places.containsKey(path)) continue;
+      final String? shared = test.spec.shared[path];
+      final SharedDirectory? note = shared == null
+          ? null
+          : webModuleNote(locate(path), locate(shared), checked);
+      final String place = places[path] = note == null ? path : shared!;
+      notes.putIfAbsent(place, () => []).addAll([?note]);
+    }
   }
+  final read = <String, WebModule>{};
+  notes.forEach((path, notes) {
+    final url = 'modules/${_withoutUp(path)}';
+    read[path] = WebModule.read(
+      locate(path),
+      name: path,
+      url: url,
+      notes: notes,
+    );
+    _linkOrCopy(locate(path), '${directory.path}/$url');
+  });
   final WebModulesSpec sdk = tests.first.spec;
   for (final (url, shortPath) in [
     ('sdk/ddc_module_loader.js', sdk.moduleLoader),
@@ -111,9 +144,12 @@ void layOutWebModuleGroup({
   final List<_Program> programs = [
     for (final test in tests)
       _Program.of([
-        for (final path in test.spec.modules) read[path]!,
+        for (final path in test.spec.modules) read[places[path]]!,
       ], test.spec.entry),
   ];
+  for (final WebModuleFile file in {for (final p in programs) ...p.files}) {
+    file.check(checked);
+  }
   final List<WebModuleFile>? shared = join
       ? _sharedFiles(programs, directory)
       : null;
