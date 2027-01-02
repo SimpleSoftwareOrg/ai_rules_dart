@@ -10,7 +10,7 @@
  import 'uri_translator.dart' show UriTranslator;
 @@ -151,6 +152,12 @@
    final bool outlineOnly;
- 
+
    Set<Uri?> _invalidatedUris = new Set<Uri?>();
 +
 +  /// Reload compiler: recompiles only what can notice an edit.
@@ -19,7 +19,7 @@
 +    (Uri fileUri) => context.uriToSource[fileUri]?.source,
 +  );
    bool _invalidatedBecauseOfPackageUpdate = false;
- 
+
    DillTarget? _dillLoadedData;
 @@ -338,6 +345,10 @@
        _benchmarker
@@ -37,7 +37,7 @@
        );
        Map<Uri, Source> uriToSource = componentWithDill!.uriToSource;
 +      narrow.compiled(compiledLibraries);
- 
+
        _benchmarker
        // Coverage-ignore(suite): Not run.
 @@ -704,6 +716,10 @@
@@ -146,6 +146,6 @@
 +        }
 +      }
 +    }
- 
+
      originalNotReusedLibraries = new Set<DillLibraryBuilder>();
      Set<Uri> seenUris = new Set<Uri>();
