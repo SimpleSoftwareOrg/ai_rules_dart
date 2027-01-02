@@ -776,7 +776,7 @@ _WEB_APPLICATION_ATTRS["_sky_engine"] = attr.label(
 )
 
 # What a module's compile reads besides the sources (`flutter_kernel_module.bzl`).
-_WEB_APPLICATION_ATTRS.update({k: v for k, v in MODULAR_KERNEL_ATTRS.items() if k not in _WEB_APPLICATION_ATTRS})
+_WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS)
 
 def _flutter_web_bundle_initializer(deps = None, track_widget_creation = None, **_kwargs):
     # `module_deps` is `deps` on another edge (see `web_modules_transition`), whoever declares the target.

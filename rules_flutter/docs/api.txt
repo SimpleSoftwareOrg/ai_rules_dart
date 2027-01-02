@@ -1097,6 +1097,7 @@
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg build_name STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg build_number STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg compiler STRING default="dart2wasm"
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg debug_compiler STRING default="auto" [experimental]
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg default_flavor STRING default=""
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg dump_info BOOLEAN default=False
@@ -1106,6 +1107,7 @@
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg language_version STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg minify_js STRING default="auto"
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg minify_wasm STRING default="auto"
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg module_deps LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg native_modules LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg native_null_assertions BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg optimization_level_js STRING default="auto"
@@ -1120,6 +1122,7 @@
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg strip_wasm BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg track_widget_creation BOOLEAN default=True
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg tracks_modules BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg tree_shake_icons BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg use_local_canvaskit BOOLEAN default=False
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg web_defines STRING_DICT default=(none)
@@ -1137,6 +1140,7 @@
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg build_name STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg build_number STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg compiler STRING default="dart2wasm"
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg debug_compiler STRING default="auto" [experimental]
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg default_flavor STRING default=""
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg deps LABEL_LIST default=(none)
@@ -1148,6 +1152,7 @@
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg main LABEL mandatory
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg minify_js STRING default="auto"
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg minify_wasm STRING default="auto"
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg module_deps LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg native_modules LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg native_null_assertions BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg optimization_level_js STRING default="auto"
@@ -1164,6 +1169,7 @@
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg static_assets_url STRING default="/"
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg strip_wasm BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg track_widget_creation BOOLEAN default=True
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg tracks_modules BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg tree_shake_icons BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg use_local_canvaskit BOOLEAN default=False
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg web_defines STRING_DICT default=(none)
@@ -1228,6 +1234,7 @@ flag @rules_flutter//flutter:test_bundle_hub_packages bool_flag default=False
 flag @rules_flutter//flutter:test_snapshot bool_flag default=True
 flag @rules_flutter//flutter:test_snapshot_kind string_flag default="auto"
 flag @rules_flutter//flutter:test_track_widget_creation bool_flag default=True
+flag @rules_flutter//flutter:web_debug_compiler string_flag default="same" [experimental]
 
 # Output groups (by hand): output_group <rule or macro> <group>
 output_group flutter_android_aar engine_maven
