@@ -3,8 +3,9 @@ load(
     "dart_analysis_config",
     "dart_analysis_options",
     "dart_library",
-    "dart_web_test",
 )
+load("@rules_dart//dart/internal:web_modules.bzl", "web_modules_test")  # buildifier: disable=bzl-visibility
+load("//fixture:stock_module.bzl", "both_ways_test", "stock_module")
 
 exports_files(["pubspec.lock"])
 
@@ -24,26 +25,85 @@ dart_analysis_options(
 dart_library(
     name = "web_test_lib",
     package_name = "web_test",
-    srcs = ["lib/dom_helpers.dart"],
+    srcs = [
+        "lib/dom_helpers.dart",
+        "lib/faults.dart",
+        "lib/host.dart",
+        "lib/host_browser.dart",
+        "lib/host_other.dart",
+        "lib/late_part.dart",
+    ],
     deps = ["@pub_deps//:web"],
 )
 
-dart_web_test(
-    name = "passing_test",
-    size = "small",
-    main = "test/passing_test.dart",
-    pubspec = "pubspec.yaml",
+# The tests below run twice: compiled by dart2js, and from web modules that the
+# SDK's own `dartdevc` compiled. Both must come to the same results.
+TEST_DEPS = [
+    ":web_test_lib",
+    "@pub_deps//:test",
+    "@pub_deps//:web",
+]
+
+stock_module(
+    name = "packages_module",
+    testonly = True,
+    uris = [
+        "package:test/src/bootstrap/browser.dart",
+        "package:test/test.dart",
+        "package:web/web.dart",
+    ],
     deps = [
-        ":web_test_lib",
         "@pub_deps//:test",
         "@pub_deps//:web",
     ],
 )
 
-dart_web_test(
-    name = "failing_test",
+stock_module(
+    name = "lib_module",
+    testonly = True,
+    modules = [":packages_module"],
+    uris = [
+        "package:web_test/dom_helpers.dart",
+        "package:web_test/faults.dart",
+        "package:web_test/host.dart",
+        "package:web_test/late_part.dart",
+    ],
+    deps = TEST_DEPS,
+)
+
+MODULES = [
+    ":packages_module",
+    ":lib_module",
+]
+
+[
+    both_ways_test(
+        name = name,
+        main = "test/%s.dart" % name,
+        modules = MODULES,
+        deps = TEST_DEPS,
+    )
+    for name in [
+        "async_test",
+        "conditional_test",
+        "deferred_test",
+        "failing_test",
+        "passing_test",
+        "trace_test",
+    ]
+]
+
+# A program without the module of a library it imports: the launcher says which
+# library no module defines, and the test fails.
+web_modules_test(
+    name = "missing_module_test",
     size = "small",
-    main = "test/failing_test.dart",
+    entry = "org-dartlang-app:///test/passing_test.dart.browser_test.dart",
+    main = "test/passing_test.dart",
+    modules = [
+        ":packages_module",
+        ":passing_test_module",
+    ],
     pubspec = "pubspec.yaml",
-    deps = ["@pub_deps//:test"],
+    deps = TEST_DEPS,
 )

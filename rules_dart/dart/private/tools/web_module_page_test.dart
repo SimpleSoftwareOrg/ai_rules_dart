@@ -1,0 +1,358 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import 'test_runner_web_modules.dart';
+import 'web_module_page.dart';
+import 'web_module_page_tool.dart';
+
+const WebModuleSdk _sdk = (
+  moduleLoader: 'sdk/ddc_module_loader.js',
+  dartSdk: 'sdk/dart_sdk.js',
+  stackTraceMapper: 'sdk/dart_stack_trace_mapper.js',
+);
+
+/// A module of one file, `<name>.js`.
+WebModule _module(
+  String name, {
+  required List<String> libraries,
+  List<String> imports = const [],
+}) => WebModule(
+  name: name,
+  files: [
+    WebModuleFile(
+      url: '$name/$name.js',
+      libraries: libraries,
+      imports: imports,
+    ),
+  ],
+);
+
+Matcher _pageFault(Object message) => throwsA(
+  isA<WebModulePageException>().having((e) => e.message, 'message', message),
+);
+
+/// The settings object that [script] hands to its loader.
+Map<String, dynamic> _configOf(String script) {
+  final int start = script.indexOf('})({') + 3;
+  return jsonDecode(script.substring(start, script.lastIndexOf(');')))
+      as Map<String, dynamic>;
+}
+
+void main() {
+  group('filesOfProgram', _filesOfProgramTests);
+  group('WebModule.parse', _parseTests);
+  group('webModulePageScript', _scriptTests);
+  group('layOutWebModules', _layOutTests);
+  group('writeWebModulePage', _toolTests);
+}
+
+void _filesOfProgramTests() {
+  final WebModule base = _module(
+    'base',
+    libraries: ['package:base/base.dart'],
+    imports: ['dart:core', 'dart:async', 'dartx'],
+  );
+  final WebModule app = _module(
+    'app',
+    libraries: ['package:app/main.dart'],
+    imports: ['dart:core', 'package:base/base.dart'],
+  );
+
+  test('keeps the given order', () {
+    expect(
+      filesOfProgram([base, app], 'package:app/main.dart').map((f) => f.url),
+      ['base/base.js', 'app/app.js'],
+    );
+  });
+
+  test('names a library that no module defines, and who imports it', () {
+    expect(
+      () => filesOfProgram([app], 'package:app/main.dart'),
+      _pageFault(
+        allOf(
+          contains('package:base/base.dart is in none of the 1 web modules'),
+          contains('app imports it (app/app.js'),
+          contains('package:app/main.dart'),
+        ),
+      ),
+    );
+  });
+
+  test('names both modules that define one library', () {
+    expect(
+      () => filesOfProgram([
+        base,
+        _module('copy', libraries: ['package:base/base.dart']),
+        app,
+      ], 'package:app/main.dart'),
+      _pageFault(
+        contains('package:base/base.dart is defined by two modules: base and '),
+      ),
+    );
+  });
+
+  test('reports a library defined twice in one module', () {
+    final twice = WebModule(
+      name: 'twice',
+      files: [
+        for (final path in ['0.js', '1.js'])
+          WebModuleFile(
+            url: 'twice/$path',
+            libraries: ['package:twice/a.dart'],
+            imports: [],
+          ),
+      ],
+    );
+    expect(
+      () => filesOfProgram([twice], 'package:twice/a.dart'),
+      _pageFault(contains('defined twice in twice: in twice/0.js and in ')),
+    );
+  });
+
+  test('reports an entry library that no module defines', () {
+    expect(
+      () => filesOfProgram([base], 'package:app/main.dart'),
+      _pageFault(contains('defines the entry library package:app/main.dart')),
+    );
+  });
+
+  test('leaves out what the program does not reach', () {
+    final WebModule unused = _module(
+      'unused',
+      libraries: ['package:unused/unused.dart'],
+      imports: ['package:nowhere/nowhere.dart'],
+    );
+    expect(
+      filesOfProgram([
+        base,
+        unused,
+        app,
+      ], 'package:app/main.dart').map((f) => f.url),
+      ['base/base.js', 'app/app.js'],
+    );
+  });
+
+  test('follows libraries that import each other', () {
+    final WebModule a = _module('a', libraries: ['a:a'], imports: ['b:b']);
+    final WebModule b = _module('b', libraries: ['b:b'], imports: ['a:a']);
+    expect(filesOfProgram([a, b], 'b:b'), hasLength(2));
+  });
+}
+
+void _parseTests() {
+  WebModule parse(String text) => WebModule.parse(text, name: 'm', url: 'u/m');
+
+  test('reads the files of an index', () {
+    final WebModule module = parse(
+      '{"files": [{"path": "0.js", "libraries": ["a:a"], "imports": ["b:b"]}]}',
+    );
+    expect(module.files.single.url, 'u/m/0.js');
+    expect(module.files.single.libraries, ['a:a']);
+    expect(module.files.single.imports, ['b:b']);
+  });
+
+  for (final (text, fault) in [
+    ('{', 'malformed'),
+    ('[]', '"files" is not a list'),
+    ('{"files": [1]}', 'a file is not an object'),
+    ('{"files": [{"libraries": [], "imports": []}]}', 'a file has no "path"'),
+    (
+      '{"files": [{"path": "0.js", "libraries": []}]}',
+      '"imports" of 0.js is not a list of library URIs',
+    ),
+  ]) {
+    test('refuses $text', () {
+      expect(
+        () => parse(text),
+        _pageFault(allOf(contains('web module m'), contains(fault))),
+      );
+    });
+  }
+
+  test('says which module has no index', () {
+    expect(
+      () => WebModule.read('no_such_directory', name: 'm', url: 'm'),
+      _pageFault(contains('cannot read the index of web module m')),
+    );
+  });
+}
+
+void _scriptTests() {
+  test('puts the root where the page is', () {
+    final WebModule app = _module('app', libraries: ['a:a']);
+    Map<String, dynamic> config({required int depth}) => _configOf(
+      webModulePageScript(
+        modules: [app],
+        entry: 'a:a',
+        sdk: _sdk,
+        rootDepth: depth,
+      ),
+    );
+    expect(config(depth: 0)['root'], './');
+    expect(config(depth: 2)['root'], '../../');
+    expect(config(depth: 0)['files'], ['app/app.js']);
+    expect(config(depth: 0)['options'], isEmpty);
+  });
+
+  test('is ASCII, and escapes what means something in a URL', () {
+    final String script = webModulePageScript(
+      modules: [
+        _module('a#b c', libraries: ['package:ü/\u{1F600}.dart']),
+      ],
+      entry: 'package:ü/\u{1F600}.dart',
+      sdk: _sdk,
+    );
+    expect(script.codeUnits.every((c) => c < 0x80), isTrue);
+    final Map<String, dynamic> config = _configOf(script);
+    expect(config['entry'], 'package:ü/\u{1F600}.dart');
+    expect(config['files'], ['a%23b%20c/a%23b%20c.js']);
+  });
+}
+
+void _layOutTests() {
+  test('links the modules and writes the page part beside the suite', () {
+    final Directory root = Directory(
+      Platform.environment['TEST_TMPDIR'] ?? Directory.systemTemp.path,
+    ).createTempSync('web_modules');
+    addTearDown(() => root.deleteSync(recursive: true));
+    String locate(String path) => path.startsWith('../')
+        ? '${root.path}/runfiles/${path.substring(3)}'
+        : '${root.path}/runfiles/_main/$path';
+    void write(String path, String text) => File(locate(path))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(text);
+    for (final file in [
+      'loader.js',
+      'dart_sdk.js',
+      'dart_sdk.js.map',
+      'm.js',
+    ]) {
+      write('../sdk/$file', file);
+    }
+    write(
+      '../dep/dep.web.jsmod/index.json',
+      '{"files": [{"path": "0.js", "libraries": ["b:b"], "imports": []}]}',
+    );
+    write('../dep/dep.web.jsmod/0.js', 'dep');
+    write(
+      't.web.jsmod/index.json',
+      '{"files": [{"path": "0.js", "libraries": ["a:a"], "imports": ["b:b"]}]}',
+    );
+
+    final served = Directory('${root.path}/served');
+    layOutWebModules(
+      spec: parseWebModulesSpec([
+        'entry=a:a',
+        'module_loader=../sdk/loader.js',
+        'dart_sdk=../sdk/dart_sdk.js',
+        'dart_sdk_map=../sdk/dart_sdk.js.map',
+        'stack_trace_mapper=../sdk/m.js',
+        'native_non_null_asserts=true',
+        'module=../dep/dep.web.jsmod',
+        'module=t.web.jsmod',
+      ]),
+      directory: served,
+      testPath: 'test/a_test.dart',
+      locate: locate,
+    );
+
+    final String script = File(
+      '${served.path}/test/a_test.dart.browser_test.dart.js',
+    ).readAsStringSync();
+    final Map<String, dynamic> config = _configOf(script);
+    expect(config['root'], '../');
+    expect(config['files'], [
+      'modules/external/dep/dep.web.jsmod/0.js',
+      'modules/t.web.jsmod/0.js',
+    ]);
+    expect(config['options'], {'nativeNonNullAsserts': true});
+    for (final key in ['moduleLoader', 'dartSdk', 'stackTraceMapper']) {
+      expect(File('${served.path}/${config[key]}').existsSync(), isTrue);
+    }
+    expect(File('${served.path}/sdk/dart_sdk.js.map').existsSync(), isTrue);
+    expect(
+      File('${served.path}/modules/external/dep/dep.web.jsmod/0.js')
+          .readAsStringSync(),
+      'dep',
+    );
+  });
+
+  test('refuses a list without an entry', () {
+    expect(() => parseWebModulesSpec(['module=a']), throwsFormatException);
+    expect(() => parseWebModulesSpec(['entry']), throwsFormatException);
+  });
+}
+
+void _toolTests() {
+  const sdk = [
+    '--module-loader=sdk/loader.js',
+    '--dart-sdk=sdk/dart_sdk.js',
+    '--stack-trace-mapper=sdk/mapper.js',
+  ];
+  late Directory root;
+  setUp(() {
+    root = Directory(
+      Platform.environment['TEST_TMPDIR'] ?? Directory.systemTemp.path,
+    ).createTempSync('web_module_page_tool');
+    File('${root.path}/a=b/index.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        '{"files": [{"path": "0.js", "libraries": ["a:a"], '
+        '"imports": ["b:b"]}]}',
+      );
+    File('${root.path}/b/index.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        '{"files": [{"path": "0.js", "libraries": ["b:b"], "imports": []}]}',
+      );
+  });
+  tearDown(() => root.deleteSync(recursive: true));
+
+  (int, String) run(List<String> args) {
+    final err = StringBuffer();
+    return (writeWebModulePage(args, errSink: err), '$err');
+  }
+
+  test('writes the page part', () {
+    final (int code, String err) = run([
+      '--output=${root.path}/out.js',
+      '--entry=a:a',
+      ...sdk,
+      '--root-depth=1',
+      '--module=${root.path}/b=modules/b',
+      '--module=${root.path}/a=b=modules/a',
+    ]);
+    expect((code, err), (0, ''));
+    final Map<String, dynamic> config = _configOf(
+      File('${root.path}/out.js').readAsStringSync(),
+    );
+    expect(config['files'], ['modules/b/0.js', 'modules/a/0.js']);
+    expect(config['root'], '../');
+  });
+
+  test('fails for a missing module and writes nothing', () {
+    final (int code, String err) = run([
+      '--output=${root.path}/out.js',
+      '--entry=a:a',
+      ...sdk,
+      '--module=${root.path}/a=b=modules/a',
+    ]);
+    expect(code, 1);
+    expect(err, contains('b:b is in none of the 1 web modules'));
+    expect(File('${root.path}/out.js').existsSync(), isFalse);
+  });
+
+  test('refuses an unknown or a missing argument', () {
+    void refuses(List<String> args, String message) {
+      final (int code, String err) = run(args);
+      expect(code, 64);
+      expect(err, contains(message));
+    }
+
+    refuses(['--what'], 'unknown argument: --what');
+    refuses([], '--output is missing');
+    refuses(['--module=x'], '--module needs <directory>=<url>');
+  });
+}
