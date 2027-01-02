@@ -10,7 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 Future<void> main() async {
-  final String srcdir = Platform.environment['TEST_SRCDIR']!;
+  final srcdir = Platform.environment['TEST_SRCDIR']!;
   final bundle =
       '$srcdir/${Platform.environment['TEST_WORKSPACE']}/app_modules_web';
   final bootstrap = File('$bundle/flutter_bootstrap.js').readAsStringSync();
@@ -23,15 +23,12 @@ Future<void> main() async {
     if (!shown.isCompleted) shown.completeError(StateError(why));
   }
 
-  final HttpServer server = await HttpServer.bind(
-    InternetAddress.loopbackIPv4,
-    0,
-  );
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) => _serve(request, bundle, fail));
 
-  final Directory profile = Directory(Platform.environment['TEST_TMPDIR']!)
+  final profile = Directory(Platform.environment['TEST_TMPDIR']!)
       .createTempSync('chrome');
-  final Process chrome = await Process.start(
+  final chrome = await Process.start(
     '$srcdir/${Platform.environment['CHROME']}',
     [
       '--no-sandbox',
@@ -48,7 +45,7 @@ Future<void> main() async {
   chrome.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((
     line,
   ) {
-    final int at = line.indexOf('ws://');
+    final at = line.indexOf('ws://');
     if (at >= 0 && !address.isCompleted) {
       address.complete(line.substring(at).trim());
     }
@@ -56,7 +53,7 @@ Future<void> main() async {
 
   try {
     await Future.any([shown.future, address.future]);
-    final WebSocket socket = await WebSocket.connect(await address.future);
+    final socket = await WebSocket.connect(await address.future);
     await _open(socket, 'http://127.0.0.1:${server.port}/', shown, fail);
     await shown.future;
     await socket.close();
@@ -92,7 +89,7 @@ Future<void> _open(
     String method, [
     Map<String, Object?> params = const {},
   ]) async {
-    final int id = ++sent;
+    final id = ++sent;
     final answer = answers[id] = Completer<Map<String, Object?>>();
     socket.add(
       jsonEncode({
@@ -102,7 +99,7 @@ Future<void> _open(
         'sessionId': ?session,
       }),
     );
-    final Map<String, Object?> message = await answer.future;
+    final message = await answer.future;
     if (message['error'] != null) {
       throw StateError('$method: ${message['error']}');
     }
@@ -137,10 +134,10 @@ Future<void> _serve(
   String bundle,
   void Function(String) fail,
 ) async {
-  final String path = request.uri.path;
+  final path = request.uri.path;
   final file = File('$bundle${path == '/' ? '/index.html' : path}');
   if (file.existsSync()) {
-    final String type = file.path.split('.').last;
+    final type = file.path.split('.').last;
     request.response.headers.set(
       HttpHeaders.contentTypeHeader,
       _types[type] ?? 'application/octet-stream',
