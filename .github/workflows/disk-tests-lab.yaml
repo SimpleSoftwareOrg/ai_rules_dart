@@ -1,0 +1,62 @@
+name: Disk tests lab
+on:
+  push:
+    branches: [perf-lab/disk-tests]
+permissions:
+  contents: read
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: released, flags: ""}
+          - {name: shared-assets, flags: "--@rules_flutter//flutter:test_assets=//:test_assets"}
+          - {name: no-part, flags: "--@rules_flutter//flutter:flutter_test_part=false"}
+          - {name: no-snapshot, flags: "--@rules_flutter//flutter:test_snapshot=false"}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - name: Build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLAGS: ${{ matrix.flags }}
+        run: |
+          set -eu
+          sudo rm -rf /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/dotnet
+          mkdir -p "$RUNNER_TEMP/r" && cd "$RUNNER_TEMP/r"
+          R=https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download
+          curl -sSfL $R/rules_flutter-v1.19.0/rules_flutter-v1.19.0.tar.gz | tar xz
+          curl -sSfL $R/rules_dart-v1.20.0/rules_dart-v1.20.0.tar.gz | tar xz
+          python3 "$GITHUB_WORKSPACE/lab/gen.py" ws 30 "$GITHUB_WORKSPACE/rules_flutter/e2e/hello_world"
+          cat > ws/MODULE.bazel <<X
+          module(name = "trial")
+          bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+          bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")
+          local_path_override(module_name = "ai_rules_flutter", path = "$PWD/rules_flutter-1.19.0")
+          local_path_override(module_name = "ai_rules_dart", path = "$PWD/rules_dart-1.20.0")
+          flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+          flutter.pub(name = "deps", lock = "//:pubspec.lock")
+          use_repo(flutter, "deps", "flutter_toolchains")
+          register_toolchains("@flutter_toolchains//:all")
+          X
+          printf '%s\n' 'load("@rules_flutter//flutter:defs.bzl", "flutter_test_assets")' 'flutter_test_assets(name = "test_assets", testonly = True, visibility = ["//visibility:public"], deps = ["@deps//:flutter", "@deps//:cupertino_icons", "@deps//:flutter_localized_locales"])' >> ws/BUILD.bazel
+          printf '%s\n' 'common --java_runtime_version=remotejdk_25' 'common --tool_java_language_version=25' 'common --tool_java_runtime_version=remotejdk_25' > ws/.bazelrc
+          cd ws
+          bazel --output_base="$RUNNER_TEMP/ob" test //modules/... $FLAGS --color=no --curses=no --show_progress_rate_limit=60 --test_output=errors --keep_going 2>&1 | tail -40
+      - name: Count
+        if: always()
+        run: |
+          python3 lab/count.py "$RUNNER_TEMP/ob"
+          echo; python3 lab/sim.py "$RUNNER_TEMP/ob"
+      - uses: actions/upload-artifact@v7
+        if: matrix.name == 'released'
+        with:
+          name: index
+          retention-days: 2
+          path: |
+            ${{ runner.temp }}/ob/execroot/_main/bazel-out/k8-fastbuild/bin/**/*.kmod/index.json
+            ${{ runner.temp }}/ob/execroot/_main/bazel-out/k8-fastbuild/bin/external/*flutter_test/*.flutter_base.keys
