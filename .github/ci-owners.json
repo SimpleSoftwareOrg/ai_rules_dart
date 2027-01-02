@@ -27,6 +27,7 @@
     ["rules_dart/dart/private/dart_sdk_binary.bzl", "dart/sdk"],
     ["rules_dart/dart/private/download.bzl", "dart/sdk"],
     ["rules_dart/dart/private/module_compiler*", "dart/sdk"],
+    ["rules_dart/dart/private/reload_compiler*", "dart/sdk"],
     ["rules_dart/dart/private/platforms.bzl", "dart/sdk"],
     ["rules_dart/dart/private/prebuilt_tools.bzl", "dart/sdk"],
     ["rules_dart/dart/private/resolved_toolchain.bzl", "dart/sdk"],

@@ -1,0 +1,130 @@
+--- a/pkg/vm/lib/incremental_compiler.dart
++++ b/pkg/vm/lib/incremental_compiler.dart
+@@ -10,10 +10,14 @@
+ import 'dart:developer';
+
+ import 'package:front_end/src/api_unstable/vm.dart';
++import 'package:front_end/src/base/incremental_compiler.dart' as fe;
++import 'package:front_end/src/base/narrow_reload.dart';
+ import 'package:kernel/class_hierarchy.dart' show ClassHierarchy;
+ import 'package:kernel/core_types.dart' show CoreTypes;
+ import 'package:kernel/kernel.dart';
+
++import 'modular/target/vm.dart' show VmTarget;
++
+ const String kDebugProcedureName = ":Eval";
+
+ /// Wrapper around [IncrementalKernelGenerator] that keeps track of rejected
+@@ -30,6 +34,13 @@
+   CompilerOptions _compilerOptions;
+   bool initialized = false;
+   bool fullComponent = false;
++
++  /// Reload compiler: for the test, compile as the stock compiler does.
++  bool stock = false;
++
++  /// Why the last edit was as wide as with the stock compiler, or null.
++  String? lastWide;
++  final HeldMessages<CfeDiagnosticMessage> _messages = new HeldMessages();
+   Uri? initializeFromDillUri;
+   List<Uri> _latestAcceptedEntryPoints;
+   List<Uri> _latestUsedEntryPoints;
+@@ -46,6 +57,9 @@
+     bool incrementalSerialization = true,
+   }) : forExpressionCompilationOnly = false,
+        _latestUsedEntryPoints = _latestAcceptedEntryPoints {
++    _compilerOptions.onDiagnostic = _messages.wrap(
++      _compilerOptions.onDiagnostic,
++    );
+     if (incrementalSerialization) {
+       incrementalSerializer = new IncrementalSerializer();
+     }
+@@ -83,19 +97,66 @@
+     try {
+       task.start("IncrementalCompiler.compile");
+       _latestUsedEntryPoints = entryPoints ?? _latestAcceptedEntryPoints;
+-      IncrementalCompilerResult compilerResult = await _generator.computeDelta(
+-        entryPoints: _latestUsedEntryPoints,
+-        fullComponent: fullComponent,
+-      );
+-      initialized = true;
+-      fullComponent = false;
+-      _pendingDeltas.add(compilerResult);
+-      return _combinePendingDeltas(false);
++      // Only the kernel of the VM is known to be right with fewer libraries.
++      if (initialized &&
++          !fullComponent &&
++          !stock &&
++          _compilerOptions.target is VmTarget) {
++        return await _compileNarrow();
++      }
++      (_generator as fe.IncrementalCompiler).narrow.start(narrow: false);
++      return await _compileRound();
+     } finally {
+       task.finish();
+     }
+   }
+
++  Future<IncrementalCompilerResult> _compileRound() async {
++    IncrementalCompilerResult compilerResult = await _generator.computeDelta(
++      entryPoints: _latestUsedEntryPoints,
++      fullComponent: fullComponent,
++    );
++    initialized = true;
++    fullComponent = false;
++    _pendingDeltas.add(compilerResult);
++    return _combinePendingDeltas(false);
++  }
++
++  /// As many rounds as [NarrowReload] asks for. Whatever goes wrong in one is
++  /// answered with a compilation of everything by a new compiler: nothing is
++  /// known of the state of this one.
++  Future<IncrementalCompilerResult> _compileNarrow() async {
++    final NarrowReload narrow = (_generator as fe.IncrementalCompiler).narrow;
++    try {
++      IncrementalCompilerResult result;
++      narrow.start(narrow: true);
++      do {
++        _messages.hold();
++        result = await _compileRound();
++      } while (narrow.again());
++      narrow.tryToWrite(result.component);
++      lastWide = narrow.wide;
++      _messages.release();
++      return result;
++    } catch (error) {
++      narrow.reportFault(error);
++      lastWide = '$error';
++      _messages.drop();
++      _pendingDeltas.clear();
++      if (incrementalSerializer != null) {
++        incrementalSerializer = new IncrementalSerializer();
++      }
++      _generator = new IncrementalKernelGenerator(
++        _compilerOptions,
++        _latestUsedEntryPoints,
++        null,
++        false,
++        incrementalSerializer,
++      );
++      return await _compileRound();
++    }
++  }
++
+   IncrementalCompilerResult _combinePendingDeltas(bool includePlatform) {
+     assert(_pendingDeltas.isNotEmpty);
+     Procedure? mainMethod;
+@@ -210,6 +271,13 @@
+     // Note that if accept was never called [_lastKnownGood] is null (and
+     // loading from it below is basically nonsense, it will just start over).
+     _lastKnownGood?.component.relink();
++    // A member that the rejected delta did not have lost its canonical name,
++    // and only classes marked as dirty get theirs again.
++    for (Library library in _lastKnownGood?.component.libraries ?? const []) {
++      for (Class cls in library.classes) {
++        cls.dirty = true;
++      }
++    }
+
+     _generator = new IncrementalKernelGenerator.fromComponent(
+       _compilerOptions,
