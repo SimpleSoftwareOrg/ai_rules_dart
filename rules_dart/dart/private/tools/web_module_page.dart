@@ -126,6 +126,11 @@ typedef WebModuleSdk = ({
   String stackTraceMapper,
 });
 
+/// A script that holds several files of a program, one after another.
+///
+/// The `lines` are those, counted from 1, at which the files start.
+typedef JoinedScript = ({String url, List<int> lines});
+
 /// Whether [uri] names a library that `dart_sdk.js` defines.
 bool _isSdkLibrary(String uri) => uri.startsWith('dart:') || uri == 'dartx';
 
@@ -196,6 +201,10 @@ List<WebModuleFile> filesOfProgram(List<WebModule> modules, String entry) {
 /// Every URL is relative to the page's root, which is [rootDepth] directories
 /// above the one the script is served from.
 ///
+/// With [joined], the page loads these scripts instead of the files. Together
+/// they hold what [filesOfProgram] gives, in that order. Stack traces and load
+/// errors name the files all the same.
+///
 /// A failure to load is written to the console and sent as the
 /// `dartLoadException` event that `package:test`'s page reports to the runner.
 String webModulePageScript({
@@ -204,6 +213,7 @@ String webModulePageScript({
   required WebModuleSdk sdk,
   int rootDepth = 0,
   bool nativeNonNullAsserts = false,
+  List<JoinedScript> joined = const [],
 }) {
   final List<WebModuleFile> files = filesOfProgram(modules, entry);
   final String config = const JsonEncoder.withIndent('  ').convert({
@@ -213,6 +223,10 @@ String webModulePageScript({
     'stackTraceMapper': _asUrl(sdk.stackTraceMapper),
     'dartSdk': _asUrl(sdk.dartSdk),
     'files': [for (final file in files) _asUrl(file.url)],
+    'joined': [
+      for (final script in joined)
+        {'url': _asUrl(script.url), 'lines': script.lines},
+    ],
     'options': {if (nativeNonNullAsserts) 'nativeNonNullAsserts': true},
     'maxRequests': maxScriptRequests,
   });
@@ -248,8 +262,38 @@ const String _scriptHead = r'''
     console.error(message);
     window.dispatchEvent(new CustomEvent('dartLoadException', {detail: message}));
   }
-  const onError = (event) =>
-      fail('A compiled Dart module failed to load: ' + event.message + ' (' + event.filename + ')');
+
+  // Where a line of a joined script comes from: the file, and the line in it.
+  const joined = new Map();
+  let first = 0;
+  for (const {url, lines} of config.joined) {
+    joined.set(urlOf(url), {files: config.files.slice(first, first += lines.length), lines});
+  }
+  function originOf(url, line) {
+    const script = joined.get(url);
+    if (!script) return [url, line];
+    let low = 0;
+    let high = script.lines.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (script.lines[middle] <= line) low = middle;
+      else high = middle - 1;
+    }
+    return [urlOf(script.files[low]), line - script.lines[low] + 1];
+  }
+  function withOrigins(trace) {
+    for (const url of joined.keys()) {
+      trace = trace.split(url + ':').map((part, i) => {
+        const line = i == 0 ? null : /^\d+/.exec(part);
+        if (line == null) return i == 0 ? part : url + ':' + part;
+        return originOf(url, Number(line[0])).join(':') + part.slice(line[0].length);
+      }).join('');
+    }
+    return trace;
+  }
+
+  const onError = (event) => fail('A compiled Dart module failed to load: ' + event.message +
+      ' (' + originOf(event.filename, event.lineno)[0] + ')');
   window.addEventListener('error', onError);
 
   // Loads scripts, which run in the order of `urls`, and then calls `done`.
@@ -314,17 +358,18 @@ const String _scriptHead = r'''
         frame.length == 2 ? frame[0].padEnd(width + 2) + frame[1] : frame[0]).join('\n');
   }
 
-  load([config.moduleLoader, config.stackTraceMapper, config.dartSdk, ...config.files].map(urlOf), () => {
+  const scripts = joined.size == 0 ? config.files : config.joined.map((script) => script.url);
+  load([config.moduleLoader, config.stackTraceMapper, config.dartSdk, ...scripts].map(urlOf), () => {
     const traces = window.$dartStackTraceUtility;
     const mapper = traces.mapper;
     traces.ready = true;
     traces.setSourceMapProvider(sourceMapOf);
-    traces.mapper = (trace) => dartStackTrace(mapper, trace);
+    traces.mapper = (trace) => dartStackTrace(mapper, withOrigins(trace));
     window.removeEventListener('error', onError);
     try {
       dartDevEmbedder.runMain(config.entry, config.options);
     } catch (error) {
-      fail('Failed to start ' + config.entry + ': ' + (error && error.stack || error));
+      fail('Failed to start ' + config.entry + ': ' + withOrigins(String(error && error.stack || error)));
       throw error;
     }
   });
