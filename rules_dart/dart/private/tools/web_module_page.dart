@@ -1,0 +1,338 @@
+// The page part that loads and starts a Dart program compiled to web modules.
+//
+// A web module is a directory of JavaScript files in the SDK's library bundle
+// format (`dartdevc --modules=ddc --canary`) with an `index.json`:
+//
+//   {"files": [{"path": "a.js",
+//               "libraries": ["package:a/a.dart"],
+//               "imports": ["dart:core", "package:b/b.dart"]}]}
+//
+// `imports` are the libraries a file uses and does not define. The source map
+// of `a.js` lies beside it as `a.js.map`.
+//
+// The module loader links libraries by name when they are first used, so a
+// library that no file defines would fail in the middle of the program. It is
+// reported here instead, before the page starts.
+import 'dart:convert';
+import 'dart:io';
+
+/// How many scripts the page asks for at the same time.
+///
+/// Chrome can stop answering when a page asks for thousands at once
+/// (flutter/flutter#169574); `flutter_tools` takes the same number in CI.
+const int maxScriptRequests = 100;
+
+/// The modules cannot be made into one page.
+class WebModulePageException implements Exception {
+  WebModulePageException(this.message);
+
+  /// What is wrong, and where.
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// One JavaScript file of a [WebModule].
+class WebModuleFile {
+  WebModuleFile({
+    required this.url,
+    required this.libraries,
+    required this.imports,
+  });
+
+  /// Where the page finds the file, relative to the page's root.
+  final String url;
+
+  /// The URIs of the libraries the file defines.
+  final List<String> libraries;
+
+  /// The URIs of the libraries the file uses and does not define.
+  final List<String> imports;
+}
+
+/// One module directory, read from its `index.json`.
+class WebModule {
+  WebModule({required this.name, required this.files});
+
+  /// Reads the `index.json` of [directory], which the page finds at [url].
+  factory WebModule.read(
+    String directory, {
+    required String name,
+    required String url,
+  }) {
+    final index = File('$directory/index.json');
+    final String text;
+    try {
+      text = index.readAsStringSync();
+    } on FileSystemException catch (e) {
+      throw WebModulePageException(
+        'cannot read the index of web module $name: ${e.message} '
+        '(${index.path})',
+      );
+    }
+    return WebModule.parse(text, name: name, url: url);
+  }
+
+  /// Parses [text], the `index.json` of the module [name].
+  factory WebModule.parse(
+    String text, {
+    required String name,
+    required String url,
+  }) {
+    Never malformed(String what) => throw WebModulePageException(
+      'the index.json of web module $name is malformed: $what',
+    );
+    final Object? json;
+    try {
+      json = jsonDecode(text);
+    } on FormatException catch (e) {
+      malformed(e.message);
+    }
+    final Object? files = json is Map<String, Object?> ? json['files'] : null;
+    if (files is! List<Object?>) malformed('"files" is not a list');
+    final result = <WebModuleFile>[];
+    for (final Object? entry in files) {
+      if (entry is! Map<String, Object?>) malformed('a file is not an object');
+      final Object? path = entry['path'];
+      if (path is! String || path.isEmpty) malformed('a file has no "path"');
+      List<String> uris(String key) {
+        final Object? value = entry[key];
+        if (value is! List<Object?> || value.any((u) => u is! String)) {
+          malformed('"$key" of $path is not a list of library URIs');
+        }
+        return value.cast<String>();
+      }
+
+      result.add(
+        WebModuleFile(
+          url: '$url/$path',
+          libraries: uris('libraries'),
+          imports: uris('imports'),
+        ),
+      );
+    }
+    return WebModule(name: name, files: result);
+  }
+
+  /// The name that messages call the module by.
+  final String name;
+
+  /// The module's files, in the order of its index.
+  final List<WebModuleFile> files;
+}
+
+/// The SDK files a page loads before its modules, relative to the page's root.
+typedef WebModuleSdk = ({
+  String moduleLoader,
+  String dartSdk,
+  String stackTraceMapper,
+});
+
+/// Whether [uri] names a library that `dart_sdk.js` defines.
+bool _isSdkLibrary(String uri) => uri.startsWith('dart:') || uri == 'dartx';
+
+/// The files of [modules] that the program of [entry] uses, in the given order.
+///
+/// A library that nothing reaches is not loaded, and what it imports does not
+/// matter: a whole-program compile does not look at it either. Throws a
+/// [WebModulePageException] when two modules define the same library, or when
+/// [entry] or a library that the program reaches is in no module.
+List<WebModuleFile> filesOfProgram(List<WebModule> modules, String entry) {
+  final definedBy = <String, (WebModule, WebModuleFile)>{};
+  for (final module in modules) {
+    for (final WebModuleFile file in module.files) {
+      for (final String library in file.libraries) {
+        final (WebModule, WebModuleFile)? other = definedBy[library];
+        if (other != null) {
+          throw WebModulePageException(
+            identical(other.$1, module)
+                ? '$library is defined twice in ${module.name}: in '
+                      '${other.$2.url} and in ${file.url}'
+                : '$library is defined by two modules: ${other.$1.name} and '
+                      '${module.name}. A source file can belong to one target '
+                      'only.',
+          );
+        }
+        definedBy[library] = (module, file);
+      }
+    }
+  }
+
+  final (WebModule, WebModuleFile)? start = definedBy[entry];
+  if (start == null) {
+    throw WebModulePageException(
+      'none of the ${modules.length} web modules defines the entry library '
+      '$entry',
+    );
+  }
+  final used = <WebModuleFile>{start.$2};
+  final List<(WebModule, WebModuleFile)> pending = [start];
+  while (pending.isNotEmpty) {
+    final (WebModule module, WebModuleFile file) = pending.removeLast();
+    for (final String import in file.imports) {
+      if (_isSdkLibrary(import)) continue;
+      final (WebModule, WebModuleFile)? target = definedBy[import];
+      if (target == null) {
+        throw WebModulePageException(
+          '$import is in none of the ${modules.length} web modules. '
+          '${module.name} imports it (${file.url}, which defines '
+          '${_firstOf(file.libraries)}). Is a dependency missing?',
+        );
+      }
+      if (used.add(target.$2)) pending.add(target);
+    }
+  }
+  return [
+    for (final module in modules)
+      for (final WebModuleFile file in module.files)
+        if (used.contains(file)) file,
+  ];
+}
+
+String _firstOf(List<String> libraries) => switch (libraries) {
+  [] => 'no library',
+  [final only] => only,
+  [final first, ...] => '$first and ${libraries.length - 1} more',
+};
+
+/// The script that loads the modules of [entry] and runs its `main`.
+///
+/// Every URL is relative to the page's root, which is [rootDepth] directories
+/// above the one the script is served from.
+///
+/// A failure to load is written to the console and sent as the
+/// `dartLoadException` event that `package:test`'s page reports to the runner.
+String webModulePageScript({
+  required List<WebModule> modules,
+  required String entry,
+  required WebModuleSdk sdk,
+  int rootDepth = 0,
+  bool nativeNonNullAsserts = false,
+}) {
+  final List<WebModuleFile> files = filesOfProgram(modules, entry);
+  final String config = const JsonEncoder.withIndent('  ').convert({
+    'entry': entry,
+    'root': rootDepth == 0 ? './' : '../' * rootDepth,
+    'moduleLoader': _asUrl(sdk.moduleLoader),
+    'stackTraceMapper': _asUrl(sdk.stackTraceMapper),
+    'dartSdk': _asUrl(sdk.dartSdk),
+    'files': [for (final file in files) _asUrl(file.url)],
+    'options': {if (nativeNonNullAsserts) 'nativeNonNullAsserts': true},
+    'maxRequests': maxScriptRequests,
+  });
+  return '$_scriptHead${_asciiOnly(config)}$_scriptTail';
+}
+
+/// [json] with escapes for what is not ASCII, so that no charset changes it.
+String _asciiOnly(String json) => json.replaceAllMapped(
+  RegExp(r'[^\x00-\x7f]'),
+  (m) => '\\u${m[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
+);
+
+/// [path] as a relative URL: `%`, `#`, `?` and blanks in a path are names here.
+String _asUrl(String path) =>
+    path.split('/').map(Uri.encodeComponent).join('/');
+
+const String _scriptHead = r'''
+// Generated by rules_dart: loads a Dart program from its compiled modules and
+// starts it.
+(function (config) {
+  'use strict';
+  const self_ = document.currentScript;
+  const root = new URL(config.root, self_.src);
+  const urlOf = (path) => new URL(path, root).href;
+  const policy = window.trustedTypes
+      ? trustedTypes.createPolicy('rules_dart#modules', {createScriptURL: (url) => url})
+      : {createScriptURL: (url) => url};
+
+  let failed = false;
+  function fail(message) {
+    if (failed) return;
+    failed = true;
+    console.error(message);
+    window.dispatchEvent(new CustomEvent('dartLoadException', {detail: message}));
+  }
+  const onError = (event) =>
+      fail('A compiled Dart module failed to load: ' + event.message + ' (' + event.filename + ')');
+  window.addEventListener('error', onError);
+
+  // Loads scripts, which run in the order of `urls`, and then calls `done`.
+  function load(urls, done) {
+    let next = 0;
+    let open = urls.length;
+    function one() {
+      if (failed || next == urls.length) return;
+      const script = document.createElement('script');
+      const url = urls[next++];
+      script.async = false;
+      // The compiler writes UTF-8 and says so nowhere. A page without a charset
+      // would read `dart_sdk.js` wrongly, and `Uri.parse` would fail in it.
+      script.charset = 'utf-8';
+      if (self_.nonce) script.nonce = self_.nonce;
+      script.onload = () => {
+        if (--open == 0 && !failed) done();
+        else one();
+      };
+      script.onerror = () => fail('Failed to load script at ' + url + '.');
+      script.src = policy.createScriptURL(url);
+      document.head.appendChild(script);
+    }
+    for (let i = 0; i < config.maxRequests; i++) one();
+  }
+
+  // The SDK's mapper asks for the source map of a script when a stack trace
+  // that names the script is turned into text, and not before.
+  const mapped = new Set([config.dartSdk, ...config.files].map(urlOf));
+  function sourceMapOf(url) {
+    if (!mapped.has(url)) return null;
+    try {
+      const request = new XMLHttpRequest();
+      request.open('GET', url + '.map', false);
+      request.send();
+      if (request.status != 200) return null;
+      if (url != urlOf(config.dartSdk)) return request.responseText;
+      // The SDK's own map names files of the SDK's source tree.
+      const map = JSON.parse(request.responseText);
+      map.sources = map.sources.map((source) =>
+          source.replace(/^.*?lib\/(_internal\/)?/, 'dart:$1'));
+      return JSON.stringify(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // The SDK's mapper takes the sources of a map for paths beside the script,
+  // and they are URIs: what it puts before a URI goes, and a file of the
+  // workspace is named by its path in it.
+  function dartStackTrace(mapper, trace) {
+    const frames = mapper(trace).split('\n').map((line) => {
+      const frame = /^(\S+ \d+:\d+) +(\S.*)$/.exec(line);
+      return frame == null ? [line] : [
+        frame[1].replace(/^.*?(?=(package|dart|org-dartlang-[a-z]+):)/, '')
+            .replace(/^org-dartlang-root:\/+/, ''),
+        frame[2],
+      ];
+    });
+    const width = Math.max(...frames.map((frame) => frame.length == 2 ? frame[0].length : 0));
+    return frames.map((frame) =>
+        frame.length == 2 ? frame[0].padEnd(width + 2) + frame[1] : frame[0]).join('\n');
+  }
+
+  load([config.moduleLoader, config.stackTraceMapper, config.dartSdk, ...config.files].map(urlOf), () => {
+    const traces = window.$dartStackTraceUtility;
+    const mapper = traces.mapper;
+    traces.ready = true;
+    traces.setSourceMapProvider(sourceMapOf);
+    traces.mapper = (trace) => dartStackTrace(mapper, trace);
+    window.removeEventListener('error', onError);
+    try {
+      dartDevEmbedder.runMain(config.entry, config.options);
+    } catch (error) {
+      fail('Failed to start ' + config.entry + ': ' + (error && error.stack || error));
+      throw error;
+    }
+  });
+})(''';
+
+const String _scriptTail = ');\n';

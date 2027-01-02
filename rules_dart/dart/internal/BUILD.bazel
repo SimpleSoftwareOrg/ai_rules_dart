@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("//dart/private:chrome_headless_shell_repo.bzl", "CHROME_HEADLESS_SHELL_COMPATIBLE", "chrome_headless_shell_select")
+load("//dart/private:web_modules.bzl", "web_module_sdk")
 
 bzl_library(
     name = "ide_files",
@@ -123,4 +124,22 @@ bzl_library(
         "//dart/private:kernel_params",
         "//dart/private:source_set",
     ],
+)
+
+bzl_library(
+    name = "web_modules",
+    srcs = ["web_modules.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//dart/private:web_modules",
+        "//dart/private:web_modules_test_rule",
+    ],
+)
+
+# The SDK files a page loads before the web modules of a plain Dart program.
+# Flutter's web SDK has its own.
+web_module_sdk(
+    name = "web_module_sdk",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
 )
