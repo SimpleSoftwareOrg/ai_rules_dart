@@ -102,7 +102,9 @@ def _refusal(ctx, target, info):
     if info.platform == "android":
         # The variant of an Android app names its mode, so a debug one was asked for.
         return ""
-    if FlutterWebInfo in target and target[FlutterWebInfo].unoptimized_wasm:
+
+    # The provider is public: a rule of a user may make one without this newer field.
+    if FlutterWebInfo in target and getattr(target[FlutterWebInfo], "unoptimized_wasm", False):
         return unoptimized_wasm_refusal(ctx.label, target.label)
     return ship_refusal(
         ctx.label,

@@ -72,9 +72,10 @@ def _app_impl(ctx):
     if ctx.attr.platform == "web":
         web_info = [FlutterWebInfo(
             is_debug = ctx.attr._build_mode[BuildModeInfo].mode == "debug",
-            unoptimized_wasm = ctx.attr.unoptimized_wasm,
             package_config = None,
             version_file = None,
+            # Left out, not False: the provider is public, and a rule of a user may not know the field.
+            **({"unoptimized_wasm": True} if ctx.attr.unoptimized_wasm else {})
         )]
     return web_info + [
         DefaultInfo(files = depset([bundle])),
