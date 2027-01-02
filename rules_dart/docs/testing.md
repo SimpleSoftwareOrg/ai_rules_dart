@@ -36,7 +36,7 @@ overridden by `--test_arg`.
 
 ## Browser tests (`dart_web_test`)
 
-`dart_web_test` compiles a `package:test` suite with dart2js and runs it in the
+`dart_web_test` compiles a `package:test` suite to JavaScript and runs it in the
 pinned headless Chrome, so code using `package:web` or `dart:js_interop` runs
 without a browser installed on the machine:
 
@@ -76,12 +76,50 @@ dart_web_test(
   configuration come from runfiles.
 - Each run's browser profile and temporary files live in that test's own
   directory under `TEST_TMPDIR`, so two tests never share a profile.
-- `defines` are dart2js `-D` compile declarations, as on `dart_test`;
+- `defines` are `-D` compile declarations, as on `dart_test`;
   `srcs` adds Dart sources compiled with the suite, `env` sets the runner's
   environment and `data` adds files to its runfiles. Browser code has no
   `dart:io`, and a test that reads files cannot be compiled for the browser.
 - Filters, shards and tag attributes are not yet available on
   `dart_web_test` (see [#593](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/593)).
+
+### Web modules (experimental)
+
+By default dart2js compiles each test with all of its dependencies as one program, so
+an edit to a library compiles the program of every test that uses it. With `dartdevc`, the compiler of
+`flutter run -d chrome`, each `dart_library` is a JavaScript module that all tests share: the
+same edit compiles that library, and the tests only run again. In `.bazelrc`:
+
+```
+build --@rules_dart//dart:web_test_compiler=dartdevc
+```
+
+`compiler = "dartdevc"` or `compiler = "dart2js"` on a `dart_web_test` decides for that test and wins
+over the setting. Under `-c opt` the setting is not read, and dart2js compiles every test that does not
+name its compiler: run `bazel test -c opt` on CI to test the code that ships.
+
+A test that cannot be built from modules fails the build and says why: a library whose
+files Bazel does not know before the build (`srcs_dir`), a source listed both in the test's `srcs`
+and by a library of its `deps`, or a Dart SDK without the files of `dartdevc`.
+Set `compiler = "dart2js"` on it, or repair what the message names. A test with its own
+`defines` compiles its dependencies once more for them.
+
+The two compilers differ in small ways. A test that passes with dart2js can fail on
+modules when it depends on one of these:
+
+| The test expects                                                                           | With `dartdevc`                                                       | Way out                                   |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- | ----------------------------------------- |
+| to catch a `null` that JavaScript throws, or a promise rejected with it                    | no `catch` gets it: "Unexpected null value"                           | `compiler = "dart2js"`                    |
+| the exact text of an error, such as `'$e' == 'Unsupported operation: add'`                 | another text; a failed assert also names its file and line            | expect the type: `throwsUnsupportedError` |
+| a `TypeError` from a dynamic call on `null`                                                | `NoSuchMethodError`, as on the VM                                     | `throwsA(isA<Error>())`                   |
+| `ConcurrentModificationError` when a list grows while it is iterated                       | the list grows until JavaScript has no larger one, then another error | `compiler = "dart2js"`                    |
+| the `runtimeType` or `toString()` of a function, a list, a JavaScript object or a DOM node | another text                                                          | test a property                           |
+| an error from a dynamic read of a JavaScript object's property                             | the value                                                             | use `dart:js_interop` types               |
+| `bool.fromEnvironment('dart.tool.dart2js')` to be true                                     | false; `dart.tool.dartdevc` is true                                   | `dart.library.js_interop`                 |
+| a stack trace of JavaScript frames                                                         | Dart files and lines, and more frames                                 | do not compare traces                     |
+
+A lazy top-level variable read inside a string interpolation is evaluated in its place, as the
+language says; dart2js can read its neighbours first (`'$order $lazy $order'`).
 
 ## `dart_test.yaml`
 

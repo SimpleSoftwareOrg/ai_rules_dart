@@ -3,15 +3,18 @@
 The module compiler that writes kernel modules (see `dart_kernel.bzl`) also
 writes JavaScript, with the target `dartdevc`. A library's web module is the
 directory `<name>.web.jsmod`: its `index.json` lists under `files` each
-JavaScript file's `path`, the `libraries` it defines and the `imports` it takes
-from other files (`dart:` libraries are left out: the SDK's own JavaScript has
-them). A source map lies beside each file as `<path>.map`. The files are in the
+JavaScript file's `path` and the `libraries` it defines, each with those it
+imports (`dart:` libraries are left out: the SDK's own JavaScript has them). A
+source map lies beside each file as `<path>.map`. The files are in the
 format `dartDevEmbedder` loads, with assertions. How many there are, and which
 libraries share one, is the compiler's choice: read the index.
 
 `dart_web_module_aspect` on a `deps` attribute gives each `dart_library` of the
 closure its `DartWebModuleInfo`, and `dart_web_entry_module` compiles the entry
 of an executable against them. Nothing is built until an action takes a module.
+The aspect declares nothing where no program of the configuration wants modules:
+`//dart:web_test_compiler` has to be `dartdevc`, which the `deps` edge of the
+executable sets (`web_test_deps_transition`).
 
 The compile is the one of `library_kernel_info`, so outlines, library digests,
 unused inputs, the layering check and the libraries a module leaves out (one
@@ -19,12 +22,15 @@ that imports `dart:ffi`, say) are those of the kernel modules, against the web's
 `dart:` libraries: a `dart_library` used in both worlds has an outline for each.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartInfo")
 load(
     "//dart/private:build_settings.bzl",
     "EXECUTABLE_DEFINES_ATTRS",
     "EXTRA_DART_DEFINES_ATTR",
     "REFUSED_DART_LIBRARIES_ATTR",
+    "WEB_MODULES_WAY_OUT",
+    "WEB_TEST_COMPILER_ATTR",
 )
 load(
     "//dart/private:dart_kernel.bzl",
@@ -143,7 +149,7 @@ def library_web_module(ctx, rule_attr, rule_files, info, non_standalone = False,
     )
 
 def _dart_web_module_aspect_impl(target, ctx):
-    if DartInfo not in target:
+    if DartInfo not in target or ctx.attr._web_test_compiler_setting[BuildSettingInfo].value != "dartdevc":
         return []
     library = getattr(ctx.rule.attr, "library", None)
     if library != None and DartWebModuleInfo in library:
@@ -161,12 +167,12 @@ WEB_MODULE_ATTRS = CLOSED_OUTLINES_ATTR | EXECUTABLE_DEFINES_ATTRS | EXTRA_DART_
 dart_web_module_aspect = aspect(
     implementation = _dart_web_module_aspect_impl,
     attr_aspects = ["deps", "library"],
-    attrs = WEB_MODULE_ATTRS,
+    attrs = WEB_MODULE_ATTRS | WEB_TEST_COMPILER_ATTR,
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     doc = "Gives each `dart_library` of a closure its web module (`DartWebModuleInfo`). It has no parameters, so every executable shares one.",
 )
 
-def dart_web_entry_module(ctx, own, own_files, own_defines = []):
+def dart_web_entry_module(ctx, own, own_files, own_defines = [], bootstrap = None):
     """Compiles the entry of a web executable against the web modules of its `deps`.
 
     Args:
@@ -177,6 +183,8 @@ def dart_web_entry_module(ctx, own, own_files, own_defines = []):
       own_files: The executable's own `.dart` files, the one with `main` first.
       own_defines: The executable's `defines`. Its `deps` edge has to carry them
         too (`executable_defines_transition`).
+      bootstrap: A generated File that holds `main` and imports `own_files[0]`,
+        or None when `own_files[0]` starts the program.
 
     Returns:
       A `DartWebModuleInfo`: `module` is the entry's directory,
@@ -186,7 +194,7 @@ def dart_web_entry_module(ctx, own, own_files, own_defines = []):
     """
     platform = _web_platform(ctx, None)
     if platform == None:
-        fail(_no_web_target(ctx))
+        fail(_no_web_target(ctx) + ".\n" + WEB_MODULES_WAY_OUT)
     tools = modular_executable_tools(
         ctx,
         own_files,
@@ -198,7 +206,7 @@ def dart_web_entry_module(ctx, own, own_files, own_defines = []):
     module = executable_entry_module(
         ctx,
         tools,
-        entry_sources(own_files),
+        entry_sources(([bootstrap] if bootstrap != None else []) + own_files),
         own.packages,
         [dep[DartWebModuleInfo].kernel_info for dep in ctx.attr.deps],
         ctx.label.name + ".entry.web.jsmod",

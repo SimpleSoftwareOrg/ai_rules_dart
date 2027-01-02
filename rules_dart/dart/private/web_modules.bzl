@@ -7,6 +7,7 @@ SDK's module loader and `dart_sdk.js` before them. Flutter's web SDK ships a
 once from the SDK's own platform kernel.
 """
 
+load("//dart/private:build_settings.bzl", "WEB_MODULES_WAY_OUT")
 load("//dart/private:compile_memory.bzl", "dart_kernel_resource_set")
 
 visibility(["//dart/..."])
@@ -18,6 +19,7 @@ DartWebModuleSdkInfo = provider(
         "dart_sdk": "File: `dart_sdk.js`, the SDK's own libraries in the library bundle format.",
         "dart_sdk_map": "File: the source map of `dart_sdk`.",
         "stack_trace_mapper": "File: `dart_stack_trace_mapper.js`, which turns JavaScript stack traces into Dart ones.",
+        "missing": "str or None: why web modules cannot run with this SDK. The other fields are then None.",
     },
 )
 
@@ -29,15 +31,15 @@ _SDK_PARTS = {
     "stack_trace_mapper": ["lib/dev_compiler/web/dart_stack_trace_mapper.js"],
 }
 
-def _sdk_parts(ctx, sdk):
-    """Finds the SDK files of `_SDK_PARTS`, as a struct of Files.
+def web_module_sdk_parts(sdk):
+    """Finds the SDK files of `_SDK_PARTS`.
 
     Args:
-      ctx: The rule context, for the error message.
-      sdk: The `DartSdkInfo`.
+      sdk: The `DartSdkInfo` whose files are searched.
 
     Returns:
-      A struct with a File for each key of `_SDK_PARTS`.
+      `(parts, missing)`: a struct with a File for each key of `_SDK_PARTS`,
+      or None and the message that names the files the SDK does not have.
     """
     wanted = {path: part for part, paths in _SDK_PARTS.items() for path in paths}
     root = sdk.dart.path.rpartition("/")[0].rpartition("/")[0]
@@ -50,16 +52,24 @@ def _sdk_parts(ctx, sdk):
             found[part] = f
     missing = [part for part in _SDK_PARTS if part not in found]
     if missing:
-        fail("%s: the Dart SDK %s has no %s: web modules cannot run with it" % (
-            ctx.label,
+        return None, "the Dart SDK %s has no %s: web modules cannot run with it" % (
             sdk.version,
             " and no ".join([_SDK_PARTS[part][0] for part in missing]),
-        ))
-    return struct(**found)
+        )
+    return struct(**found), None
 
 def _web_module_sdk_impl(ctx):
     sdk = ctx.toolchains["//dart:toolchain_type"].dart_sdk_info
-    parts = _sdk_parts(ctx, sdk)
+    parts, missing = web_module_sdk_parts(sdk)
+    if missing != None:
+        # Every browser test names this target, whatever it compiles with.
+        return [DartWebModuleSdkInfo(
+            module_loader = None,
+            dart_sdk = None,
+            dart_sdk_map = None,
+            stack_trace_mapper = None,
+            missing = missing,
+        )]
     dart_sdk = ctx.actions.declare_file(ctx.label.name + "/dart_sdk.js")
     dart_sdk_map = ctx.actions.declare_file(ctx.label.name + "/dart_sdk.js.map")
 
@@ -95,6 +105,7 @@ def _web_module_sdk_impl(ctx):
             dart_sdk = dart_sdk,
             dart_sdk_map = dart_sdk_map,
             stack_trace_mapper = parts.stack_trace_mapper,
+            missing = None,
         ),
     ]
 
@@ -118,7 +129,7 @@ def write_web_modules_spec(ctx, entry, modules, sdk, native_non_null_asserts = F
       ctx: The rule context of the test.
       entry: The URI of the library whose `main` the page runs.
       modules: The depset of module directories, dependencies first.
-      sdk: The `DartWebModuleSdkInfo`.
+      sdk: The `DartWebModuleSdkInfo` of the SDK that the page runs on.
       native_non_null_asserts: Whether the SDK checks that browser APIs typed
         as non-nullable return no null.
 
@@ -126,6 +137,8 @@ def write_web_modules_spec(ctx, entry, modules, sdk, native_non_null_asserts = F
       `struct(spec, files)`: the `<name>.web_modules` File and the depset of
       every file that it names, both for the runfiles.
     """
+    if sdk.missing != None:
+        fail("%s: %s.\n%s" % (ctx.label, sdk.missing, WEB_MODULES_WAY_OUT))
     spec = ctx.actions.declare_file(ctx.label.name + ".web_modules")
     lines = ctx.actions.args()
     lines.set_param_file_format("multiline")

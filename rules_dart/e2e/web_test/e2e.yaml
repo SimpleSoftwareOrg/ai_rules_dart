@@ -15,14 +15,10 @@ commands:
         - "Actual: <1>"
       test_xml_contains:
         - expects one to equal two
-  - name: the parity tests pass as compiled by dart2js
-    os: [linux, macos]
-    run: bazel test --test_output=errors //:parity
-    min_tests_executed: 41
   - name: the same suites pass from web modules
     os: [linux, macos]
-    run: bazel test --test_output=errors //:async_test //:async_test_on_modules //:conditional_test //:conditional_test_on_modules //:deferred_test //:deferred_test_on_modules //:passing_test_on_modules
-    min_tests_executed: 7
+    run: bazel test --test_output=errors //:async_test //:async_test_on_modules //:conditional_test //:conditional_test_on_modules //:deferred_test //:deferred_test_on_modules //:passing_test_on_modules //:defines_test //:defines_test_on_modules
+    min_tests_executed: 9
   - name: failing suite on web modules fails like the dart2js one
     os: [linux, macos]
     run: bazel test --test_output=errors //:failing_test_on_modules
@@ -61,10 +57,11 @@ commands:
         - "Bad state: deep fault — ü"
         - "Invalid argument(s): later"
         - one is not two
-  - name: a missing web module fails the test and is named
+  - name: the parity tests pass as compiled by dart2js
     os: [linux, macos]
-    run: bazel test --test_output=errors //:missing_module_test
-    expect:
-      non_zero: true
-      output_contains:
-        - package:web_test/dom_helpers.dart is in none of the 2 web modules
+    run: bazel test --test_output=errors //:parity
+    min_tests_executed: 41
+  - name: the parity tests pass from web modules
+    os: [linux, macos]
+    run: bazel test --test_output=errors --@rules_dart//dart:web_test_compiler=dartdevc //:parity
+    min_tests_executed: 41

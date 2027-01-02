@@ -218,6 +218,8 @@ AUTO_BINARY_MODE_SETTING = str(Label("//dart:auto_binary_mode"))
 
 LINK_MODULES_SETTING = str(Label("//dart:link_modules"))
 
+WEB_TEST_COMPILER_SETTING = str(Label("//dart:web_test_compiler"))
+
 def resolve_link_modules(link_modules, setting_value):
     """Whether a binary links per-library modules: its attribute and the build setting.
 
@@ -453,18 +455,19 @@ def merge_env_keys(own_keys, dep_key_lists = []):
 
 VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
 _IS_EXEC = "//command_line_option:is exec configuration"
-_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING]
+_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING, WEB_TEST_COMPILER_SETTING]
 
 def _tool_defaults():
-    return executable_defines_settings() | {VM_PRODUCT_SETTING: True}
+    return executable_defines_settings() | {VM_PRODUCT_SETTING: True, WEB_TEST_COMPILER_SETTING: "dart2js"}
 
 def _tool_reset_impl(_settings, _attr):
     return _tool_defaults()
 
 # The incoming transition of a rule that builds a Dart tool and nothing else
 # (`dart_module_compiler`, `dart_toolchain`): back to the defaults of every
-# Dart setting a closure above it sets (an executable's defines, and the
-# `dart.vm.product` value a test's modules compile with), so one SDK builds
+# Dart setting a closure above it sets (an executable's defines, the
+# `dart.vm.product` value a test's modules compile with, and the compiler of a
+# browser test), so one SDK builds
 # one tool, which Bazel runs as one worker pool, for every executable. The
 # exec configuration keeps such settings, unless
 # `--incompatible_exclude_starlark_flags_from_exec_config`: without the reset,
@@ -502,6 +505,58 @@ executable_defines_transition = transition(
     inputs = [],
     outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
 )
+
+# The last line of every message about a program that web modules cannot build.
+WEB_MODULES_WAY_OUT = (
+    "`compiler = \"dart2js\"` on the target compiles it as one program; " +
+    "`--@rules_dart//dart:web_test_compiler=dart2js` does so for every browser test."
+)
+
+def resolve_web_test_compiler(compiler, setting_value, compilation_mode):
+    """The compiler of a browser test.
+
+    Args:
+      compiler: A `dart_web_test`'s `compiler` attribute value.
+      setting_value: What the `//dart:web_test_compiler` build setting holds.
+      compilation_mode: The compilation mode of the test.
+
+    Returns:
+      "dart2js" or "dartdevc". What the target says wins. Else it is the
+      setting, except under `-c opt`, which asks for the code that ships:
+      `dartdevc` has no optimized form.
+    """
+    if compiler != "auto":
+        return compiler
+    return "dart2js" if compilation_mode == "opt" else setting_value
+
+_COMPILATION_MODE = "//command_line_option:compilation_mode"
+
+def _web_test_deps_transition_impl(settings, attr):
+    unchanged = {s: settings[s] for s in _WEB_TEST_DEPS_SETTINGS}
+    compiler = resolve_web_test_compiler(attr.compiler, settings[WEB_TEST_COMPILER_SETTING], settings[_COMPILATION_MODE])
+    if compiler != "dartdevc":
+        return unchanged
+    return executable_defines_settings(attr.defines) | {WEB_TEST_COMPILER_SETTING: compiler}
+
+_WEB_TEST_DEPS_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, WEB_TEST_COMPILER_SETTING]
+
+# The `deps` edge of `dart_web_test`. On web modules the test's own `defines`
+# become the environment of its closure, and the setting tells
+# `dart_web_module_aspect` to compile. Under dart2js nothing changes, so the
+# closure stays in the configuration of the test.
+web_test_deps_transition = transition(
+    implementation = _web_test_deps_transition_impl,
+    inputs = [_COMPILATION_MODE] + _WEB_TEST_DEPS_SETTINGS,
+    outputs = _WEB_TEST_DEPS_SETTINGS,
+)
+
+WEB_TEST_COMPILER_ATTR = {
+    "_web_test_compiler_setting": attr.label(
+        doc = "The `//dart:web_test_compiler` setting.",
+        default = Label("//dart:web_test_compiler"),
+        providers = [BuildSettingInfo],
+    ),
+}
 
 EXECUTABLE_DEFINES_ATTRS = {
     "_executable_dart_defines": attr.label(
