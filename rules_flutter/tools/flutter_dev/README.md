@@ -189,9 +189,10 @@ bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app -d emul
 ```
 
 Nothing else of the session changes: the stock tool starts this compiler in place of its own and sends it the same
-requests, so hot reload, hot restart and the expressions of a debugger go through it. Bazel builds it at the first
-session that asks for it, for the Dart version of the Flutter release in use. `flutter_dev ide` with the option writes
-it into the launch configurations.
+requests, so hot reload, hot restart and the expressions of a debugger go through it. Bazel builds it for the Dart
+version of the Flutter release in use, at the first session that asks for it, and fetches the sources of that Dart
+version for it; without the option neither happens. There is one for Dart 3.13, which Flutter 3.47 has. `flutter_dev
+ide` with the option writes it into the launch configurations.
 
 `flutter_dev` says in one line which compile server a session with the option has. It is the stock one, with the
 reason in that line:

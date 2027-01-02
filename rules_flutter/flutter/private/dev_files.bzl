@@ -101,23 +101,3 @@ def generated_manifest(
     if packages:
         manifest["packages"] = packages
     return manifest
-
-def reload_compiler_record(toolchain):
-    """The reload compiler of a Flutter toolchain, as `flutter_dev` reads it.
-
-    Args:
-      toolchain: The `ToolchainInfo` of the Flutter toolchain, or None.
-
-    Returns:
-      struct: `compiler` (File or None) and `record` (dict): the JSON's fields, `compiler` (path or
-      None) and `dartVersion` (the version of the SDK that runs it, or None).
-    """
-    sdk = getattr(toolchain, "flutter_sdk_info", None)
-    compiler = getattr(toolchain, "dart_reload_compiler", None)
-    return struct(
-        compiler = compiler,
-        record = {
-            "compiler": compiler.path if compiler else None,
-            "dartVersion": getattr(sdk, "dart_sdk_version", None),
-        },
-    )

@@ -30,6 +30,9 @@ String get profileFlag => '--$_rules//flutter:profile';
 /// The target whose file says what a build is: `debug` or `release`, and `iphone` for a real one.
 String get modeTarget => '$_rules//flutter/private:session_mode';
 
+/// The target that builds the rules' reload compiler, and its description.
+String get reloadCompilerTarget => '$_rules//flutter/private:reload_compiler';
+
 /// The Android debug ABI narrowing flag of the rules.
 String get androidAbisFlag => '--$_rules//flutter:android_abis';
 
@@ -45,9 +48,6 @@ const String seedGroup = 'flutter_stock_dev_seed';
 
 /// The output group with a debug Android app's seed APK and its matching seed kernel.
 const String seedApkGroup = 'flutter_stock_dev_seed_apk';
-
-/// The output group with the rules' reload compiler and its description.
-const String reloadCompilerGroup = 'flutter_stock_dev_reload_compiler';
 
 /// The output group of [devPackagesAspect]: one JSON file per package.
 const String devPackagesGroup = 'flutter_stock_dev_packages';

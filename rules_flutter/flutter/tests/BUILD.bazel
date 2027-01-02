@@ -147,6 +147,7 @@ load(":pub_packages_default_test.bzl", "pub_packages_default_test_suite")
 load(":pub_packages_main_test.bzl", "pub_packages_main_test_suite")
 load(":registrant_twin_test.bzl", "registrant_twin_test_suite")
 load(":release_target.bzl", "release_target")
+load(":reload_compiler_test.bzl", "reload_compiler_test_suite")
 load(":repo_metadata_test.bzl", "repo_metadata_test_suite")
 load(":runner_resources_test.bzl", "runner_resources_test_suite")
 load(":scc_module_test.bzl", "scc_module_test_suite")
@@ -467,6 +468,8 @@ macos_notarize_test_suite(name = "macos_notarize_test")
 
 # The defines every compile carries from its SDK, which `FlutterVersion` reads (#854).
 sdk_defines_test_suite(name = "sdk_defines_test")
+
+reload_compiler_test_suite(name = "reload_compiler_test")
 
 stock_dev_files_test_suite(name = "stock_dev_files_test")
 

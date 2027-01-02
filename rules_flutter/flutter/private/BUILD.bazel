@@ -6,6 +6,7 @@ load(":android_emulator_snapshot.bzl", _android_emulator_snapshot = "android_emu
 load(":build_mode.bzl", "flutter_build_mode_flag")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
 load(":flutter_test_assets.bzl", "flutter_test_assets")
+load(":reload_compiler.bzl", "reload_compiler")
 
 exports_files(
     [
@@ -197,6 +198,14 @@ write_file(
         ":iphone": ["iphone"],
         "//conditions:default": [""],
     }),
+)
+
+# What `flutter_dev --bazel-reload-compiler=rules` builds. `manual`: a build of every target here does
+# not fetch the compiler's sources.
+reload_compiler(
+    name = "reload_compiler",
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__pkg__"],
 )
 
 # Profile mode: `-c opt` with `--@rules_flutter//flutter:profile`. Selects the
@@ -2344,6 +2353,12 @@ bzl_library(
 bzl_library(
     name = "pub_lock_sdks",
     srcs = ["pub_lock_sdks.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "reload_compiler_bzl",
+    srcs = ["reload_compiler.bzl"],
     visibility = ["//visibility:public"],
 )
 

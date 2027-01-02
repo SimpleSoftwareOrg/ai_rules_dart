@@ -33,15 +33,16 @@ String? sessionReason(Options options) {
   return null;
 }
 
-/// The reload compiler of the rules, as the `flutter_dev_files` aspect describes it.
+/// The reload compiler of the rules, as [reloadCompilerTarget] describes it.
 class ReloadCompilerInfo {
   /// A compiler at [path] for [dartVersion].
   ReloadCompilerInfo({required this.path, required this.dartVersion});
 
-  /// Reads the description of the application below [target] in [outputs].
-  factory ReloadCompilerInfo.from(BuildOutputs outputs, String target) {
-    for (final String f in outputs.files(target, reloadCompilerGroup)) {
-      if (!f.endsWith('.flutter_stock_dev_reload_compiler.json')) continue;
+  /// Reads the description in [outputs], those of a build of [reloadCompilerTarget]; null when
+  /// Bazel left the target out.
+  static ReloadCompilerInfo? from(BuildOutputs outputs) {
+    for (final String f in outputs.allFiles('default')) {
+      if (!f.endsWith('/reload_compiler.json')) continue;
       final json = jsonDecode(
         File(outputs.absolute(f)).readAsStringSync(),
       ) as Map<String, Object?>;
@@ -51,7 +52,7 @@ class ReloadCompilerInfo {
         dartVersion: json['dartVersion'] as String?,
       );
     }
-    return ReloadCompilerInfo(path: null, dartVersion: null);
+    return null;
   }
 
   /// The absolute path of the compiler, an AOT snapshot; null when the rules have none.
@@ -78,11 +79,18 @@ class ReloadStarter {
   /// Returns the starter, or the reason why the compiler does not run here: it is started once,
   /// without a program to compile.
   static Future<({ReloadStarter? starter, String? reason})> write({
-    required ReloadCompilerInfo info,
+    required ReloadCompilerInfo? info,
     required String flutterRoot,
     required String toolDir,
     required Map<String, String> environment,
   }) async {
+    if (info == null) {
+      return (
+        starter: null,
+        reason:
+            'Bazel left out $reloadCompilerTarget, which builds the one of the rules',
+      );
+    }
     final String? built = info.path;
     if (built == null) {
       return (

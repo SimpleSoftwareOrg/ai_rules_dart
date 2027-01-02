@@ -413,7 +413,6 @@ Future<int> _session(
       ? await _reloadStarter(
           options,
           bazel,
-          target,
           tool,
           projectDir,
           environment,
@@ -483,7 +482,6 @@ Future<int> _session(
 Future<ReloadStarter?> _reloadStarter(
   Options options,
   Bazel bazel,
-  String target,
   StockTool tool,
   String projectDir,
   Map<String, String> environment,
@@ -494,11 +492,11 @@ Future<ReloadStarter?> _reloadStarter(
     try {
       // A build of its own: one that fails costs the session nothing but the compiler.
       final BuildOutputs out = await bazel.build(
-        <String>[target],
-        groups: const <String>[reloadCompilerGroup],
-        withDefault: false,
+        <String>[reloadCompilerTarget],
+        groups: const <String>[],
+        withDefault: true,
       );
-      final info = ReloadCompilerInfo.from(out, target);
+      final info = ReloadCompilerInfo.from(out);
       final ({String? reason, ReloadStarter? starter}) written =
           await ReloadStarter.write(
             info: info,
@@ -508,7 +506,7 @@ Future<ReloadStarter?> _reloadStarter(
           );
       if (written.starter case final ReloadStarter starter) {
         err.writeln(
-          'flutter_dev: hot reload compiles with the reload compiler of the rules (${info.path}).',
+          'flutter_dev: hot reload compiles with the reload compiler of the rules (${info?.path}).',
         );
         return starter;
       }

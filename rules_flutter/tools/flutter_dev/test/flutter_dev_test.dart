@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_dev/flutter_dev.dart';
+import 'package:flutter_dev/src/bazel.dart' show reloadCompilerTarget;
 import 'package:flutter_dev/src/reload_compiler.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -2309,7 +2310,7 @@ esac
 
   group('the reload compiler of the rules', () {
     const out = 'bazel-out/k8-dbg-ST-1/bin';
-    const json = '$out/app_flutter.flutter_stock_dev_reload_compiler.json';
+    const json = '$out/external/rules+/flutter/private/reload_compiler.json';
     const compiler = '$out/external/sdk/reload_compiler.aot';
     late String dart;
     late String starter;
@@ -2337,7 +2338,7 @@ cat > /dev/null
       _write(
         '${tmp.path}/bep_reload.json',
         _events(<(String, String), List<String>>{
-          ('//:app', 'flutter_stock_dev_reload_compiler'): <String>[
+          ('@@rules+//flutter/private:reload_compiler', 'default'): <String>[
             json,
             compiler,
           ],
@@ -2348,7 +2349,7 @@ cat > /dev/null
       _write('${tmp.path}/bazel_others', bazel, executable: true);
       _write('${tmp.path}/bazel', '''
 #!/bin/sh
-case "\$*" in *flutter_stock_dev_reload_compiler*)
+case "\$*" in *:reload_compiler)
   echo "bazel \$*" >> $_log
   if [ -f ${tmp.path}/reload_fails ]; then exit 1; fi
   for a in "\$@"; do case "\$a" in --build_event_json_file=*) cp ${tmp.path}/bep_reload.json "\${a#*=}";; esac; done
@@ -2477,6 +2478,16 @@ if [ -f ${tmp.path}/fail ]; then exit 1; fi
             args: run,
             given: () => _write('$dart/version', '3.14.3\n'),
             reason: 'the one of the rules is for Dart 3.13.5, and the stock tool has Dart 3.14.3',
+            asks: true,
+          ),
+          'a build that leaves it out (--build_tag_filters=-manual)': (
+            args: run,
+            given: () => _write(
+              '${tmp.path}/bep_reload.json',
+              _events(<(String, String), List<String>>{}),
+            ),
+            reason:
+                'Bazel left out $reloadCompilerTarget, which builds the one of the rules',
             asks: true,
           ),
           'a build that fails': (
