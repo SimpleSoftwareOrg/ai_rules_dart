@@ -67,6 +67,8 @@ flutter_web_app(
     debug_compiler = "dartdevc",
     pub_packages = "@deps//packages",
     pubspec_srcs = _PUBSPEC_SRCS,
+    # The page starts without the network in verify_modules_boot_test.
+    use_local_canvaskit = True,
     deps = [
         "@deps//:flutter",
     ],
