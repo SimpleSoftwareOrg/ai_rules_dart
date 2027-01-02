@@ -1257,12 +1257,9 @@ Future<void> _genL10n(Environment environment, ArgResults args) async {
     defaultArbDir: fs.path.join('lib', 'l10n'),
   ).untranslatedMessagesFile;
   if (untranslated != null) {
-    fs
-        .file(fs.path.join(project, untranslated))
-        .parent
-        .createSync(
-          recursive: true,
-        );
+    fs.file(fs.path.join(project, untranslated)).parent.createSync(
+      recursive: true,
+    );
   }
   await target.build(environment);
   final record = jsonDecode(
