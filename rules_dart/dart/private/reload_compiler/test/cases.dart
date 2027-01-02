@@ -1086,12 +1086,12 @@ const cases = [
       },
       {
         'a':
-            r"class A { int x = 1; String fresh(int z) => '$z'; } int top() "
+            "class A { int x = 1; String fresh(int z) => '\$z'; } int top() "
             '=> 1;',
       },
       {
         'a':
-            r"class A { int x = 1; num q = 2; String fresh(int z) => '$z'; }"
+            "class A { int x = 1; num q = 2; String fresh(int z) => '\$z'; }"
             ' int top() => 1; final w = 2;',
       },
       {
@@ -1291,7 +1291,7 @@ const cases = [
           ' = g();',
       'main':
           "import 'b.dart'; import 'c.dart'; void main() { "
-          r'print([q.runtimeType, [n].runtimeType, kc.$2.s.v, (kc.$1[0] as'
+          'print([q.runtimeType, [n].runtimeType, kc.\$2.s.v, (kc.\$1[0] as'
           ' dynamic).v, [B().s.v].runtimeType]); }',
     },
     [
@@ -1313,7 +1313,7 @@ const cases = [
             'final int u; }',
         'main':
             "import 'b.dart'; import 'c.dart'; void main() { "
-            r'print([q.runtimeType, [n].runtimeType, kc.$2.s.v, (kc.$1[0] as'
+            'print([q.runtimeType, [n].runtimeType, kc.\$2.s.v, (kc.\$1[0] as'
             ' dynamic).u, [B().s.v].runtimeType]); }',
       },
       {
@@ -1593,8 +1593,8 @@ const cases = [
       'a':
           "import 'c.dart'; class D { var a = z; D(int a); D.n(); } final"
           ' d = D.new;',
-      'c': r"import 'a.dart'; final z = (d, 1).$2;",
-      'e': r"import 'a.dart'; final y = (d, 1).$1;",
+      'c': "import 'a.dart'; final z = (d, 1).\$2;",
+      'e': "import 'a.dart'; final y = (d, 1).\$1;",
       'main':
           "import 'a.dart'; import 'c.dart'; import 'e.dart'; void main()"
           ' { print([d, z, y]); }',
@@ -2294,5 +2294,93 @@ const cases = [
     ],
     tracksWidgets: true,
     open: 'fault 29, told by the test',
+  ),
+  Case(
+    'a getter over an export with a setter of its name',
+    {
+      'core/l1':
+          'library models;\nclass D {\n  set y(Object v) {}\n  D.n({int y = '
+          '1});\n}',
+      'core/l2':
+          "library models;\nimport 'package:core/l3.dart';\nclass B {\n  "
+          'Object y([Object p = 1]) => 0;\n}\nvar r = [(x, 1)];',
+      'core/l3':
+          "library models;\nexport 'package:app/l4.dart';\nint get x => 2;",
+      'l4':
+          "import 'package:app/l5.dart' as p_l5;\nget x => (p_l5.D.n, 1); "
+          'set x(v) {}',
+      'l5': "library models;\nexport 'package:core/l1.dart';",
+      'main': "import 'package:core/l2.dart' as p_l2;\nvoid main() {}",
+    },
+    [
+      {
+        'core/l1':
+            'library models;\nclass D {\n  int get y => 4; set y(int v) {}\n  '
+            'D.n({int y = 1});\n}',
+      },
+    ],
+    open: 'fault 31, silent',
+  ),
+  Case(
+    'a getter over an export with a setter of its name, and an edit of the user',
+    {
+      'l2': "import 'l3.dart'; var r = [(x, 1)];",
+      'l3': "export 'l4.dart'; int get x => 2;",
+      'l4': 'get x => (1, 1); set x(v) {}',
+      'main': "import 'l2.dart'; void main() {}",
+    },
+    [
+      {'l2': "import 'l3.dart'; var r = [(x, 2)];"},
+    ],
+  ),
+  Case(
+    'a restart after an edit that was rejected',
+    {
+      'f': 'class F {}',
+      'e': "import 'f.dart'; extension type const E(int it) {} int s = 0;",
+      'main': "import 'e.dart'; void main() {}",
+    },
+    [
+      {'f': 'class F { set s(int v) {} }'},
+      {'f': 'class F {}'},
+    ],
+    reject: {0},
+    restart: {1},
+    open: 'fault 28, a crash at a restart',
+  ),
+  Case(
+    'a restart after an edit that was rejected and another one',
+    {
+      'f': 'class F {}',
+      'e': "import 'f.dart'; extension type const E(int it) {} int s = 0;",
+      'main': "import 'e.dart'; void main() {}",
+    },
+    [
+      {'f': 'class F { set s(int v) {} }'},
+      {'f': 'class F {}', 'main': "import 'e.dart'; void main() { 1; }"},
+    ],
+    reject: {0},
+    open: 'fault 28, a crash at a restart',
+  ),
+  Case(
+    'two members of one name',
+    {
+      'a': 'class A { void m() {} }',
+      'main': "import 'a.dart'; void main() => A().m();",
+    },
+    [
+      {'a': 'class A { void m() {} void m() {} }'},
+      {'a': 'class A { void m() {} void n() {} }'},
+    ],
+    open: 'fault 30, told',
+  ),
+  Case(
+    'two functions of one name',
+    {'a': 'void m() {}', 'main': "import 'a.dart'; void main() => m();"},
+    [
+      {'a': 'void m() {} void m() {}'},
+      {'a': 'void m() {} void n() {}'},
+    ],
+    open: 'fault 30, told',
   ),
 ];

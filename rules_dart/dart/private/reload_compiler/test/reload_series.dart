@@ -197,6 +197,7 @@ Future<int> _series(
 String _written(Fault fault) {
   final text = StringBuffer();
   if (fault.fromKernel) text.writeln('(started from a kernel file)');
+  if (fault.programs.first.tracksWidgets) text.writeln('(tracks widgets)');
   Map<String, String> before = const {};
   for (final (int i, Program program) in fault.programs.indexed) {
     if (i > 0) {

@@ -94,9 +94,11 @@ Future<List<String>> runCases(
         wrong.add('"${c.name}" passes without $broken');
       }
     } else if (c.open != null && !throws) {
-      log('${missed == null ? 'CURED' : 'open'}: ${c.name} (${c.open})');
-      if (missed != null) log(missed);
-      if (missed == null && fault == null) {
+      final String? shown = missed ?? fault;
+      log('${shown == null ? 'CURED' : 'open'}: ${c.name} (${c.open})');
+      if (shown != null) {
+        log(shown);
+      } else {
         wrong.add('"${c.name}" is cured: take its mark `open` away');
       }
     } else {

@@ -9,7 +9,7 @@ import 'launcher.dart';
 /// small machine compiles in well under a minute.
 const _series = [
   'series',
-  '--seed=1',
+  '--seed=53',
   '--seeds=4',
   '--programs=4',
   '--edits=40',
