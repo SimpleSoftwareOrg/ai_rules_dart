@@ -1,0 +1,101 @@
+--- a/pkg/vm/lib/incremental_compiler.dart
++++ b/pkg/vm/lib/incremental_compiler.dart
+@@ -10,6 +10,8 @@
+ import 'dart:developer';
+ 
+ import 'package:front_end/src/api_unstable/vm.dart';
++import 'package:front_end/src/base/incremental_compiler.dart' as fe;
++import 'package:front_end/src/base/narrow_reload.dart';
+ import 'package:kernel/class_hierarchy.dart' show ClassHierarchy;
+ import 'package:kernel/core_types.dart' show CoreTypes;
+ import 'package:kernel/kernel.dart';
+@@ -30,6 +32,17 @@
+   CompilerOptions _compilerOptions;
+   bool initialized = false;
+   bool fullComponent = false;
++
++  /// Trial: an edit whose compilation ended in errors.
++  NarrowReload? _unfinished;
++  List<CfeDiagnosticMessage>? _messages;
++  DiagnosticMessageHandler? _report;
++
++  /// For the comparison test: compile as the SDK's own compiler does.
++  bool stock = false;
++
++  /// Why the last compilation was as wide as the SDK's, or null.
++  String? lastWide;
+   Uri? initializeFromDillUri;
+   List<Uri> _latestAcceptedEntryPoints;
+   List<Uri> _latestUsedEntryPoints;
+@@ -46,6 +59,13 @@
+     bool incrementalSerialization = true,
+   }) : forExpressionCompilationOnly = false,
+        _latestUsedEntryPoints = _latestAcceptedEntryPoints {
++    final DiagnosticMessageHandler? report = _report =
++        _compilerOptions.onDiagnostic;
++    if (report != null) {
++      _compilerOptions.onDiagnostic = (CfeDiagnosticMessage message) {
++        _messages != null ? _messages!.add(message) : report(message);
++      };
++    }
+     if (incrementalSerialization) {
+       incrementalSerializer = new IncrementalSerializer();
+     }
+@@ -83,13 +103,34 @@
+     try {
+       task.start("IncrementalCompiler.compile");
+       _latestUsedEntryPoints = entryPoints ?? _latestAcceptedEntryPoints;
+-      IncrementalCompilerResult compilerResult = await _generator.computeDelta(
+-        entryPoints: _latestUsedEntryPoints,
+-        fullComponent: fullComponent,
+-      );
+-      initialized = true;
+-      fullComponent = false;
+-      _pendingDeltas.add(compilerResult);
++      final fe.IncrementalCompiler generator =
++          _generator as fe.IncrementalCompiler;
++      final bool narrow =
++          initialized && !fullComponent && !stock;
++      final NarrowReload? reload = narrow
++          ? _unfinished ?? new NarrowReload()
++          : null;
++      _unfinished = null;
++      generator.narrow = null;
++      if (reload != null) generator.narrowStart(reload);
++      for (int next = 1; next != 0;) {
++        // Only what the last round says is true of the whole program.
++        if (reload != null) _messages = [];
++        IncrementalCompilerResult compilerResult = await _generator
++            .computeDelta(
++              entryPoints: _latestUsedEntryPoints,
++              fullComponent: fullComponent,
++            );
++        initialized = true;
++        fullComponent = false;
++        _pendingDeltas.add(compilerResult);
++        next = generator.narrow == null ? 0 : generator.narrowNext();
++      }
++      if (reload != null && reload.redo.isNotEmpty) _unfinished = reload;
++      final List<CfeDiagnosticMessage>? messages = _messages;
++      _messages = null;
++      messages?.forEach(_report!);
++      lastWide = reload?.wide;
+       return _combinePendingDeltas(false);
+     } finally {
+       task.finish();
+@@ -191,6 +232,7 @@
+   /// were rejected. Subsequent [compile] or [compileExpression] calls need to
+   /// be processed without changes picked up by rejected [compile] call.
+   reject() async {
++    _unfinished = null;
+     if (forExpressionCompilationOnly) {
+       throw new StateError(
+         "Incremental compiler created for expression "
+@@ -234,6 +276,7 @@
+   }
+ 
+   resetDeltaState() {
++    _unfinished = null;
+     _pendingDeltas.clear();
+     fullComponent = true;
+   }
