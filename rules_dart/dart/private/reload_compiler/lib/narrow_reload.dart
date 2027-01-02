@@ -429,7 +429,7 @@ class NarrowReload {
   ];
 
   /// Only for the test: one of [rules] to leave out, or `throw`.
-  static String? broken;
+  static String? broken = 'constants';
 
   /// Where a fault of ours is reported.
   static void Function(String line) tell = stderr.writeln;
