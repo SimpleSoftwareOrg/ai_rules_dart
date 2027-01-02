@@ -251,7 +251,11 @@ same configuration (ADR 0003, #780). A test that sets no
 default): its two edges are a `select()` on that flag. So is the `module_pack`
 of the toolchain, `package:flutter` compiled in advance: the pack with
 tracking is in the tools archive, the one without it in an archive of its own
-that Bazel fetches only where the flag is off.
+that Bazel fetches only where the flag is off. The modules of a debug web
+application have a third one, `//flutter/private:web_module_pack`. It is an
+attribute of `flutter_web_module_aspect` alone, behind a `select()` on
+`//flutter:web_debug_compiler`, so a build without such modules does not fetch
+it. A pack that does not fit has another key, and the module is compiled.
 
 `flutter_test` and `dart_test` do not share kernel modules. A `dart_library`
 reached by both is compiled twice: `<name>.kmod` for the VM (`rules_dart`) and

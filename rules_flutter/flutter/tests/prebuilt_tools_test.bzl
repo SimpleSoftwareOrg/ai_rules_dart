@@ -208,6 +208,12 @@ def _module_pack_attr_test_impl(ctx):
 
 _module_pack_attr_test = unittest.make(_module_pack_attr_test_impl)
 
+def _web_pack_alias(arms):
+    return """alias(
+    name = "web_module_pack",
+    actual = select(%s),
+""" % repr(arms)
+
 def _hub_repo_fallback_and_select_test_impl(ctx):
     """Hub emits source fallback when unpinned and exec-platform selects when pinned."""
     env = unittest.begin(ctx)
@@ -216,7 +222,7 @@ def _hub_repo_fallback_and_select_test_impl(ctx):
     # Unpinned / unreleased: no platforms -> default points at source targets only.
     unpinned_files = {}
     unpinned_meta = flutter_tools_hub_repo_impl(struct(
-        attr = struct(flutter_version = "3.47.7", platforms = [], sources = sources),
+        attr = struct(flutter_version = "3.47.7", platforms = [], sources = sources, web_packs = [], no_pack = "//:none"),
         file = lambda path, content: unpinned_files.update({path: content}),
         repo_metadata = lambda reproducible: struct(reproducible = reproducible),
     ))
@@ -224,6 +230,7 @@ def _hub_repo_fallback_and_select_test_impl(ctx):
     unpinned_build = unpinned_files.get("BUILD.bazel", "")
     asserts.false(env, "config_setting(" in unpinned_build, unpinned_build)
     asserts.false(env, "rules_flutter_tools_3_47_7" in unpinned_build, unpinned_build)
+    asserts.true(env, _web_pack_alias({"//conditions:default": "//:none"}) in unpinned_build, unpinned_build)
     for name in _EXPECTED_TOOLS:
         asserts.true(env, "name = %r" % name in unpinned_build, "hub missing %s" % name)
         asserts.true(env, sources[name] in unpinned_build, "hub missing source for %s" % name)
@@ -232,7 +239,7 @@ def _hub_repo_fallback_and_select_test_impl(ctx):
     pinned_files = {}
     platforms = ["darwin-arm64", "linux-x64"]
     pinned_meta = flutter_tools_hub_repo_impl(struct(
-        attr = struct(flutter_version = "3.47.7", platforms = platforms, sources = sources),
+        attr = struct(flutter_version = "3.47.7", platforms = platforms, sources = sources, web_packs = ["linux-x64"], no_pack = "//:none"),
         file = lambda path, content: pinned_files.update({path: content}),
         repo_metadata = lambda reproducible: struct(reproducible = reproducible),
     ))
@@ -248,6 +255,12 @@ def _hub_repo_fallback_and_select_test_impl(ctx):
         for host in platforms:
             expected_target = "@rules_flutter_tools_3_47_7_%s//:%s" % (host, name)
             asserts.true(env, expected_target in pinned_build, "missing archive target %s" % expected_target)
+
+    # A host without the web's pack compiles the module.
+    asserts.true(env, _web_pack_alias({
+        ":exec_linux-x64": "@rules_flutter_web_pack_3_47_7_linux-x64//:module_pack",
+        "//conditions:default": "//:none",
+    }) in pinned_build, pinned_build)
     return unittest.end(env)
 
 _hub_repo_fallback_and_select_test = unittest.make(_hub_repo_fallback_and_select_test_impl)
@@ -293,10 +306,18 @@ def _module_extension_wiring_test_impl(ctx):
                     "sha256": _SHA256,
                     "untracked_pack": {"url": "https://example.com/3477-linux-pack.tar.gz", "sha256": _SHA256_B},
                 },
-                "macos-arm64": {"url": "https://example.com/3477-macos.tar.gz", "sha256": _SHA256_B},
+                "macos-arm64": {
+                    "url": "https://example.com/3477-macos.tar.gz",
+                    "sha256": _SHA256_B,
+                    "web_pack": {"url": "https://example.com/3477-macos-web.tar.gz", "sha256": _SHA256_C},
+                },
             },
             "3.50.1": {
-                "linux-x64": {"url": "https://example.com/3501-linux.tar.gz", "sha256": _SHA256_C},
+                "linux-x64": {
+                    "url": "https://example.com/3501-linux.tar.gz",
+                    "sha256": _SHA256_C,
+                    "web_pack": {"url": "https://example.com/3501-linux-web.tar.gz", "sha256": _SHA256},
+                },
             },
         },
     }
@@ -331,7 +352,15 @@ def _module_extension_wiring_test_impl(ctx):
         "url": "https://example.com/3477-linux-pack.tar.gz",
         "sha256": _SHA256_B,
         "flutter_version": "3.47.7",
+    }, {
+        # The web's, for the default version alone.
+        "name": "rules_flutter_web_pack_3_47_7_darwin-arm64",
+        "url": "https://example.com/3477-macos-web.tar.gz",
+        "sha256": _SHA256_C,
+        "flutter_version": "3.47.7",
     }], packs_pinned)
+    asserts.equals(env, ["darwin-arm64"], hubs_pinned[0]["web_packs"])
+    asserts.equals(env, str(Label("//flutter/private:no_module_pack")), hubs_pinned[0]["no_pack"])
     asserts.equals(env, 3, len(archives_pinned))
     asserts.equals(env, 1, len(hubs_pinned))
     asserts.equals(env, ["darwin-arm64", "linux-x64"], hubs_pinned[0]["platforms"])
@@ -349,6 +378,7 @@ def _module_extension_wiring_test_impl(ctx):
     asserts.equals(env, struct(tools = {}, untracked_packs = {}), repos_source)
     asserts.equals(env, [], archives_source)
     asserts.equals(env, [], hubs_source[0]["platforms"])
+    asserts.equals(env, [], hubs_source[0]["web_packs"])
     asserts.equals(env, expected_sources, hubs_source[0]["sources"])
     return unittest.end(env)
 

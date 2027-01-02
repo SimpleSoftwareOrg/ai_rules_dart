@@ -6,6 +6,7 @@ load(":android_emulator_snapshot.bzl", _android_emulator_snapshot = "android_emu
 load(":build_mode.bzl", "flutter_build_mode_flag")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
 load(":flutter_test_assets.bzl", "flutter_test_assets")
+load(":prebuilt_tools.bzl", "exec_files")
 
 exports_files(
     [
@@ -73,11 +74,36 @@ label_flag(
 filegroup(
     name = "no_module_pack",
     srcs = [],
+    # The hub of the prebuilt tools names it where a release has no pack for the host.
+    visibility = ["//visibility:public"],
+)
+
+# The same for the web, which the modules of a debug web application take (`//flutter:web_debug_compiler`). Its own
+# archive of a release: only a configuration that compiles such modules names it, so nothing else fetches it.
+label_flag(
+    name = "web_module_pack",
+    build_setting_default = ":released_web_module_pack",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "released_web_module_pack",
+    actual = select({
+        "//flutter/private/settings:web_debug_modules": ":exec_web_module_pack",
+        "//conditions:default": ":no_module_pack",
+    }),
+)
+
+# A pack holds what the module compiler of one host makes.
+exec_files(
+    name = "exec_web_module_pack",
+    src = "@rules_flutter_tools//:web_module_pack",
+    tags = ["manual"],
 )
 
 # Writes such a pack instead of taking one: the compile of `package:flutter` adds
 # `flutter.app_debug.tracked.flutter.module_pack` to its outputs, or, with `//flutter:test_track_widget_creation` off,
-# `flutter.flutter.module_pack`.
+# `flutter.flutter.module_pack`, or for the web `flutter.flutter.web.module_pack`.
 bool_flag(
     name = "module_pack_output",
     build_setting_default = False,
