@@ -1,0 +1,285 @@
+--- a/pkg/front_end/lib/src/base/incremental_compiler.dart
++++ b/pkg/front_end/lib/src/base/incremental_compiler.dart
+@@ -131,6 +131,8 @@
+ import 'compiler_context.dart' show CompilerContext;
+ import 'hybrid_file_system.dart' show HybridFileSystem;
+ import 'incremental_serializer.dart' show IncrementalSerializer;
++import 'package:_fe_analyzer_shared/src/messages/severity.dart' show CfeSeverity;
++import 'narrow_reload.dart';
+ import 'library_graph.dart' show LibraryGraph;
+ import 'lookup_result.dart' show LookupResult;
+ import 'messages.dart'
+@@ -151,6 +153,85 @@
+   final bool outlineOnly;
+ 
+   Set<Uri?> _invalidatedUris = new Set<Uri?>();
++
++  /// Trial: set by the caller before [computeDelta] to recompile only what can
++  /// notice a change; see [narrowNext].
++  NarrowReload? narrow;
++  bool _narrowGaveUp = false;
++  int narrowRound = 0;
++
++  /// The libraries whose last compilation had errors.
++  final Set<Uri> narrowErrors = {};
++
++  /// Whether what was compiled imports something that imports it.
++  bool _narrowInCircle() {
++    Set<Uri> others = {for (Library l in _narrowOthers) l.importUri};
++    Set<Library> seen = {..._narrowCompiled};
++    List<Library> todo = [..._narrowCompiled];
++    while (todo.isNotEmpty) {
++      for (LibraryDependency d in todo.removeLast().dependencies) {
++        Library library = d.importedLibraryReference.asLibrary;
++        if (others.contains(library.importUri)) return true;
++        if (library.importUri.isScheme('dart')) continue;
++        if (seen.add(library)) todo.add(library);
++      }
++    }
++    return false;
++  }
++  Set<Library> _narrowOthers = {};
++  List<Library> _narrowCompiled = const [];
++
++  /// After a [computeDelta] with [narrow] set: invalidates what has to be
++  /// recompiled next and returns how many libraries that are, 0 when done.
++  bool _narrowUsed = false;
++
++  void narrowStart(NarrowReload reload) {
++    narrow = reload;
++    _narrowUsed = true;
++    narrowRound = 0;
++    narrowErrors.forEach(invalidate);
++    if (narrowErrors.isNotEmpty && reload.redo.isEmpty) {
++      // The last errors were in libraries that use the edit: what is known of
++      // the classes is half of before and half of after it.
++      reload.wide = 'errors in libraries that were not edited';
++      narrow = null;
++      _narrowGaveUp = true;
++      return;
++    }
++    reload.redo.forEach(invalidate);
++    reload.redo.clear();
++  }
++
++  int narrowNext() {
++    NarrowReload narrow = this.narrow!;
++    if (narrow.before.isEmpty) return 0;
++    if (narrowRound++ == 0 &&
++        _narrowCompiled.any((Library l) => narrowErrors.contains(l.importUri)) &&
++        !_narrowInCircle()) {
++      // The edit itself is broken: nobody else has to be asked. The next
++      // compilation takes these again and compares with what the others know.
++      narrow.redo.addAll(_narrowCompiled.map((Library l) => l.importUri));
++      return 0;
++    }
++    Set<Uri> edited = narrow.before.keys.toSet();
++    List<Library> next = narrow.next(
++      _narrowCompiled,
++      _narrowOthers,
++      (Uri fileUri) => context.uriToSource[fileUri]?.source,
++    );
++    if (narrow.wide != null) {
++      this.narrow = null;
++      _narrowGaveUp = true;
++      edited.forEach(invalidate);
++      return edited.length;
++    }
++    for (Library library in next) {
++      invalidate(library.importUri);
++    }
++    // An error may come from a library that was not up to date yet.
++    if (next.isNotEmpty) narrowErrors.forEach(invalidate);
++    return next.length;
++  }
+   bool _invalidatedBecauseOfPackageUpdate = false;
+ 
+   DillTarget? _dillLoadedData;
+@@ -532,6 +613,17 @@
+         currentKernelTarget.loader.libraries,
+       );
+       Map<Uri, Source> uriToSource = componentWithDill!.uriToSource;
++      _narrowCompiled = compiledLibraries;
++      for (Library library in compiledLibraries) {
++        bool broken = (library.problemsAsJson ?? const <String>[]).any(
++          (String json) =>
++              new DiagnosticMessageFromJson.fromJson(json).severity ==
++              CfeSeverity.error,
++        );
++        broken
++            ? narrowErrors.add(library.importUri)
++            : narrowErrors.remove(library.importUri);
++      }
+ 
+       _benchmarker
+       // Coverage-ignore(suite): Not run.
+@@ -704,6 +796,9 @@
+     }
+     nextGoodKernelTarget.loader.clearSourceLibraryBuilders();
+     if (changed) {
++      // From here on an export list has to find the new dill builders, not the
++      // source builders they were made from.
++      nextGoodKernelTarget.loader.referenceMap.clear();
+       // We suppress finalization errors because they have already been
+       // reported.
+       _dillLoadedData!.buildOutlines(suppressFinalizationErrors: true);
+@@ -744,6 +839,19 @@
+         replacementNameSpaceMap = null;
+       }
+     }
++    if (_narrowUsed) {
++      // A library that was not recompiled may hold on to classes of one that
++      // was, also when it is not above it in this compilation.
++      for (DillLibraryBuilder builder in _userBuilders!.values) {
++        if (!builder.isBuilt) continue;
++        Iterator<DillClassBuilder> iterator = builder.filteredMembersIterator(
++          includeDuplicates: true,
++        );
++        while (iterator.moveNext()) {
++          iterator.current.clearCachedValues();
++        }
++      }
++    }
+     nextGoodKernelTarget.loader.referenceMap.clear();
+     nextGoodKernelTarget.loader.hierarchyBuilder.clear();
+     nextGoodKernelTarget.loader.membersBuilder.clear();
+@@ -1172,6 +1280,7 @@
+     bool collectMixinsToo,
+   ) async {
+     Set<DillLibraryBuilder>? rebuildBodies;
++    bool outlineChanged = false;
+     Set<DillLibraryBuilder> originalNotReusedLibraries;
+     Set<Uri>? missingSources;
+ 
+@@ -1193,6 +1302,10 @@
+       );
+       return null;
+     }
++    if (_narrowGaveUp) {
++      _narrowGaveUp = false;
++      return null;
++    }
+     if (reusedResult.directlyInvalidated.isEmpty) {
+       recorderForTesting?.recordAdvancedInvalidationResult(
+         AdvancedInvalidationResult.noDirectlyInvalidated,
+@@ -1210,7 +1323,7 @@
+     // Figure out if the file(s) have changed outline, or we can just
+     // rebuild the bodies.
+     for (DillLibraryBuilder builder in reusedResult.directlyInvalidated) {
+-      if (builder.library.problemsAsJson != null) {
++      if (builder.library.problemsAsJson != null && narrow == null) {
+         assert(builder.library.problemsAsJson!.isNotEmpty);
+         recorderForTesting?.recordAdvancedInvalidationResult(
+           AdvancedInvalidationResult.problemsInLibrary,
+@@ -1261,12 +1374,13 @@
+             experimentalFeatures: experimentalFeatures,
+           );
+         }
+-        if (before != now) {
++        if (before != now && (narrow == null || now == null)) {
+           recorderForTesting?.recordAdvancedInvalidationResult(
+             AdvancedInvalidationResult.outlineChange,
+           );
+           return null;
+         }
++        if (before != now) outlineChanged = true;
+         missingSources ??= new Set<Uri>();
+         missingSources.add(uri);
+       }
+@@ -1280,6 +1394,7 @@
+     // we can't only recompile the changed file.
+     // TODO(jensj): Check for mixins in a smarter and faster way.
+     Set<Library>? invalidatedMixinApplicationLibraries;
++    Set<DillLibraryBuilder> mixinUsers = {};
+     if (!skipExperimentalInvalidationChecksForTesting) {
+       for (LibraryBuilder builder in reusedResult.notReusedLibraries) {
+         if (missingSources!.contains(builder.fileUri)) {
+@@ -1294,6 +1409,10 @@
+           }
+           for (Supertype supertype in c.implementedTypes) {
+             if (missingSources.contains(supertype.classNode.fileUri)) {
++              if (narrow != null) {
++                mixinUsers.add(builder as DillLibraryBuilder);
++                continue;
++              }
+               // This is probably a mixin from one of the libraries we want
+               // to rebuild only the body of.
+               // TODO(jensj): We can probably add this to the rebuildBodies
+@@ -1355,6 +1474,69 @@
+       }
+     }
+ 
++    if (outlineChanged) {
++      // The export list of a library names declarations that may be gone.
++      Set<Uri> exported = {
++        for (DillLibraryBuilder builder in rebuildBodies!) builder.importUri,
++      };
++      for (bool more = true; more;) {
++        more = false;
++        for (LibraryBuilder builder in reusedResult.notReusedLibraries) {
++          if (exported.contains(builder.importUri)) continue;
++          for (LibraryDependency d in builder.library.dependencies) {
++            if (!d.isExport) continue;
++            Uri uri = d.importedLibraryReference.asLibrary.importUri;
++            if (!exported.contains(uri)) continue;
++            exported.add(builder.importUri);
++            mixinUsers.add(builder as DillLibraryBuilder);
++            more = true;
++            break;
++          }
++        }
++      }
++    }
++    if (narrow != null && !skipExperimentalInvalidationChecksForTesting) {
++      // What is recompiled for that may have mixins that others apply.
++      Set<Uri> again = {
++        ...missingSources!,
++        for (DillLibraryBuilder builder in mixinUsers) builder.fileUri,
++      };
++      bool more = true;
++      while (more) {
++        more = false;
++        for (LibraryBuilder builder in reusedResult.notReusedLibraries) {
++          if (again.contains(builder.fileUri)) continue;
++          if (builder.library.classes.any(
++            (Class c) =>
++                (c.isAnonymousMixin || c.isEliminatedMixin) &&
++                c.implementedTypes.any(
++                  (Supertype t) => again.contains(t.classNode.fileUri),
++                ),
++          )) {
++            again.add(builder.fileUri);
++            mixinUsers.add(builder as DillLibraryBuilder);
++            more = true;
++          }
++        }
++      }
++    }
++    for (DillLibraryBuilder builder in mixinUsers) {
++      rebuildBodies!.add(builder);
++      missingSources!.add(builder.fileUri);
++      for (LibraryPart part in builder.library.parts) {
++        Uri? fileUri = uriTranslator.getPartFileUri(
++          builder.library.fileUri,
++          part,
++        );
++        if (fileUri != null) missingSources.add(fileUri);
++      }
++    }
++    if (narrow != null) {
++      for (DillLibraryBuilder builder in rebuildBodies!) {
++        narrow!.remember(builder.library);
++      }
++    }
++
+     originalNotReusedLibraries = new Set<DillLibraryBuilder>();
+     Set<Uri> seenUris = new Set<Uri>();
+     for (DillLibraryBuilder builder in reusedResult.notReusedLibraries) {
+@@ -1366,6 +1548,7 @@
+     }
+     reusedResult.notReusedLibraries.clear();
+     reusedResult.notReusedLibraries.addAll(rebuildBodies!);
++    _narrowOthers = {for (var b in originalNotReusedLibraries) b.library};
+ 
+     // Now we know we're going to do it --- remove old sources.
+     for (Uri fileUri in missingSources!) {
