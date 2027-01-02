@@ -1,6 +1,3 @@
-@TestOn('linux')
-library;
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -203,7 +200,8 @@ void main() {
     });
   });
 
-  group('bench disk', () {
+  // `bench disk` lists files with GNU find; the examples are built on Linux.
+  group('bench disk', testOn: 'linux', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('disk_test'));
     tearDown(() => dir.deleteSync(recursive: true));
@@ -292,7 +290,7 @@ head -c 7 /dev/zero > "\$base/action_cache/journal"
         );
         expect(await disk(root, 'two', ['--limits=$limits']), 0);
 
-        final report = '${dir.path}/report.md';
+        final report = '${dir.path}/report';
         repo(extra: 2000);
         expect(
           await disk(root, 'three', ['--limits=$limits', '--report=$report']),

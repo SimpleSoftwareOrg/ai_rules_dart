@@ -114,11 +114,11 @@ bazel run //perf:bench -- disk --example=web --scratch=/a/large/disk \
   --limits="$PWD/perf/data/disk.limits.json"
 ```
 
-| Example | What is built |
-|---|---|
-| `linux` | `rules_flutter/e2e/hello_world`: a debug Linux app and its three tests |
+| Example   | What is built                                                                   |
+| --------- | ------------------------------------------------------------------------------- |
+| `linux`   | `rules_flutter/e2e/hello_world`: a debug Linux app and its three tests          |
 | `android` | `examples/flutter_app`: a debug APK (set `ANDROID_HOME` and `ANDROID_NDK_HOME`) |
-| `web` | `examples/flutter_app`: a debug web page of module files |
+| `web`     | `examples/flutter_app`: a debug web page of module files                        |
 
 Sizes are file sizes in bytes, 1 MB is 1,000,000. A file with several hard links
 counts once and a symbolic link counts nothing, so what it leads to counts where
