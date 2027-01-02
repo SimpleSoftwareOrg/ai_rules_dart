@@ -1,0 +1,14 @@
+"""The reload compiler's own files: see `//dart/private:reload_compiler.bzl`."""
+
+# The file that the patches of every Dart line share. It is built only together
+# with the sources of a Dart SDK, so no Dart rule names it here.
+exports_files(
+    ["lib/narrow_reload.dart"],
+    visibility = ["//dart:__subpackages__"],
+)
+
+# Public: the repository of each Dart SDK names the patches of its line.
+exports_files(
+    glob(["patches/*/*.patch"]),
+    visibility = ["//visibility:public"],
+)
