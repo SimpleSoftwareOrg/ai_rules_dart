@@ -248,6 +248,7 @@
 @rules_dart//dart:defs.bzl dart_wasm_binary attr package_name STRING default=""
 @rules_dart//dart:defs.bzl dart_wasm_binary attr srcs LABEL_LIST default=[]
 @rules_dart//dart:defs.bzl dart_wasm_binary rule
+@rules_dart//dart:defs.bzl dart_web_test attr compiler STRING default="auto" [experimental]
 @rules_dart//dart:defs.bzl dart_web_test attr data LABEL_LIST default=[]
 @rules_dart//dart:defs.bzl dart_web_test attr defines STRING_LIST default=[]
 @rules_dart//dart:defs.bzl dart_web_test attr deps LABEL_LIST default=[]
@@ -829,6 +830,7 @@ flag @rules_dart//dart:shared_test_part bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
 flag @rules_dart//dart:test_suite_host bool_flag default=True
 flag @rules_dart//dart:vm_options repeatable_string_flag default=[]
+flag @rules_dart//dart:web_test_compiler string_flag default="dart2js" [experimental]
 
 # Output groups (by hand): output_group <rule or macro> <group>
 output_group dart_analyze dart_analyze

@@ -272,6 +272,7 @@ Outputs of a Flutter web bundle (`flutter_web_bundle`) read by `flutter_dev`.
 | Field | Description |
 | --- | --- |
 | `is_debug` | bool: True if built in debug mode. |
+| `unoptimized_wasm` | bool: True if `//flutter:unoptimized_wasm` left `wasm-opt` out of its WASM module, so it is not for shipping. |
 | `package_config` | File: The package_config.json for the web bundle's own and dependency packages. |
 | `version_file` | File: The app's version, as `FlutterApplicationInfo.version_file` has it. `flutter_dev` reads it, to pass the version to the stock tool. |
 

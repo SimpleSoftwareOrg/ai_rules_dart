@@ -4,11 +4,10 @@
 // format (`dartdevc --modules=ddc --canary`) with an `index.json`:
 //
 //   {"files": [{"path": "a.js",
-//               "libraries": ["package:a/a.dart"],
-//               "imports": ["dart:core", "package:b/b.dart"]}]}
+//               "libraries": {"package:a/a.dart": ["package:b/b.dart"]}}]}
 //
-// `imports` are the libraries a file uses and does not define. The source map
-// of `a.js` lies beside it as `a.js.map`.
+// Each library a file defines comes with the libraries it imports. The source
+// map of `a.js` lies beside it as `a.js.map`.
 //
 // The module loader links libraries by name when they are first used, so a
 // library that no file defines would fail in the middle of the program. It is
@@ -35,20 +34,13 @@ class WebModulePageException implements Exception {
 
 /// One JavaScript file of a [WebModule].
 class WebModuleFile {
-  WebModuleFile({
-    required this.url,
-    required this.libraries,
-    required this.imports,
-  });
+  WebModuleFile({required this.url, required this.libraries});
 
   /// Where the page finds the file, relative to the page's root.
   final String url;
 
-  /// The URIs of the libraries the file defines.
-  final List<String> libraries;
-
-  /// The URIs of the libraries the file uses and does not define.
-  final List<String> imports;
+  /// The URI of each library the file defines, with those it imports.
+  final Map<String, List<String>> libraries;
 }
 
 /// One module directory, read from its `index.json`.
@@ -96,19 +88,24 @@ class WebModule {
       if (entry is! Map<String, Object?>) malformed('a file is not an object');
       final Object? path = entry['path'];
       if (path is! String || path.isEmpty) malformed('a file has no "path"');
-      List<String> uris(String key) {
-        final Object? value = entry[key];
-        if (value is! List<Object?> || value.any((u) => u is! String)) {
-          malformed('"$key" of $path is not a list of library URIs');
-        }
-        return value.cast<String>();
+      final Object? libraries = entry['libraries'];
+      if (libraries is! Map<String, Object?>) {
+        malformed('"libraries" of $path is not an object');
       }
-
       result.add(
         WebModuleFile(
           url: '$url/$path',
-          libraries: uris('libraries'),
-          imports: uris('imports'),
+          libraries: {
+            for (final MapEntry(key: library, value: imports)
+                in libraries.entries)
+              library:
+                  imports is List<Object?> &&
+                      imports.every((uri) => uri is String)
+                  ? imports.cast<String>()
+                  : malformed(
+                      'the imports of $library are not a list of library URIs',
+                    ),
+          },
         ),
       );
     }
@@ -134,15 +131,16 @@ bool _isSdkLibrary(String uri) => uri.startsWith('dart:') || uri == 'dartx';
 
 /// The files of [modules] that the program of [entry] uses, in the given order.
 ///
-/// A library that nothing reaches is not loaded, and what it imports does not
-/// matter: a whole-program compile does not look at it either. Throws a
+/// A file is loaded when the program reaches one of its libraries. What its
+/// other libraries import does not matter: the loader runs none of them, and a
+/// whole-program compile does not look at them either. Throws a
 /// [WebModulePageException] when two modules define the same library, or when
 /// [entry] or a library that the program reaches is in no module.
 List<WebModuleFile> filesOfProgram(List<WebModule> modules, String entry) {
   final definedBy = <String, (WebModule, WebModuleFile)>{};
   for (final module in modules) {
     for (final WebModuleFile file in module.files) {
-      for (final String library in file.libraries) {
+      for (final String library in file.libraries.keys) {
         final (WebModule, WebModuleFile)? other = definedBy[library];
         if (other != null) {
           throw WebModulePageException(
@@ -167,20 +165,23 @@ List<WebModuleFile> filesOfProgram(List<WebModule> modules, String entry) {
     );
   }
   final used = <WebModuleFile>{start.$2};
-  final List<(WebModule, WebModuleFile)> pending = [start];
+  final reached = <String>{entry};
+  final pending = <String>[entry];
   while (pending.isNotEmpty) {
-    final (WebModule module, WebModuleFile file) = pending.removeLast();
-    for (final String import in file.imports) {
-      if (_isSdkLibrary(import)) continue;
+    final String library = pending.removeLast();
+    final (WebModule module, WebModuleFile file) = definedBy[library]!;
+    for (final String import in file.libraries[library]!) {
+      if (_isSdkLibrary(import) || !reached.add(import)) continue;
       final (WebModule, WebModuleFile)? target = definedBy[import];
       if (target == null) {
         throw WebModulePageException(
           '$import is in none of the ${modules.length} web modules. '
-          '${module.name} imports it (${file.url}, which defines '
-          '${_firstOf(file.libraries)}). Is a dependency missing?',
+          '$library of ${module.name} imports it (${file.url}). Is a '
+          'dependency missing?',
         );
       }
-      if (used.add(target.$2)) pending.add(target);
+      used.add(target.$2);
+      pending.add(import);
     }
   }
   return [
@@ -189,12 +190,6 @@ List<WebModuleFile> filesOfProgram(List<WebModule> modules, String entry) {
         if (used.contains(file)) file,
   ];
 }
-
-String _firstOf(List<String> libraries) => switch (libraries) {
-  [] => 'no library',
-  [final only] => only,
-  [final first, ...] => '$first and ${libraries.length - 1} more',
-};
 
 /// The script that loads the modules of [entry] and runs its `main`.
 ///

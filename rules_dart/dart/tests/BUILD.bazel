@@ -88,6 +88,7 @@ load(":toolchains_test.bzl", "toolchains_test_suite")
 load(":unbacked_embedder_test.bzl", "unbacked_embedder_test_suite")
 load(":versions_test.bzl", "versions_test_suite")
 load(":web_module_test.bzl", "web_module_test_suite")
+load(":web_test_compiler_test.bzl", "web_test_compiler_test_suite")
 
 versions_test_suite(name = "versions_test")
 
@@ -678,6 +679,8 @@ path_mapping_test_suite(name = "path_mapping_test")
 library_vm_modules_test_suite(name = "library_vm_modules_test")
 
 web_module_test_suite(name = "web_module_test")
+
+web_test_compiler_test_suite(name = "web_test_compiler_test")
 
 # No repository rule of a pub package, the scanner, the prebuilt tools or an
 # SDK loads `versions.bzl`: a new SDK version would fetch them all again (#790).

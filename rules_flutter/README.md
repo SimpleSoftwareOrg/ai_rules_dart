@@ -2197,6 +2197,14 @@ Unlike the other platforms, the web macro takes `main` and `deps` directly rathe
 
 The macro always compiles with dart2wasm and renders with skwasm. Compiler settings such as `optimization_level_wasm` and `minify_wasm` pass through to `flutter_web_bundle`. For dart2js or CanvasKit, use `flutter_web_bundle` directly.
 
+Most of the work of a release WASM compile is `wasm-opt`, the optimizer that runs after dart2wasm. It is an action of its own, `FlutterWasmOpt`, which an edit skips when the generated module stays the same. A pull request that only has to know that the app compiles and starts can leave it out (experimental):
+
+```
+bazel build -c opt //app --@rules_flutter//flutter:unoptimized_wasm
+```
+
+Such a bundle is not for shipping: its module is about four times as large, and slower. The build prints that for each web app, `flutter_dist` refuses it, and a rule of yours that uploads a bundle can read `FlutterWebInfo.unoptimized_wasm`. The dart2wasm action is the one of the release build, so a release after the pull request finds it in a shared cache. The setting changes nothing in a debug build or under dart2js.
+
 The project's `web/` directory, beside its `pubspec.yaml`, is read by the Flutter tool's own code, as `flutter build web` reads it, so raw `flutter create` output works unchanged. `web/index.html` and the optional `web/flutter_bootstrap.js` are templates: `{{flutter_js}}`, `{{flutter_build_config}}`, `$FLUTTER_BASE_HREF` and the other placeholders are substituted, and an unknown placeholder is left in place with a warning. The rest of `web/` is copied into the bundle root. The page title and the manifest are what `web/index.html` and `web/manifest.json` say, and `version.json` comes from the pubspec's `version` or from `build_name` and `build_number`. One project directory holds one web app; to build another from the same package, give it a directory of its own with a `pubspec.yaml` and a `web/`, and point `flutter_web_bundle`'s `pubspec` at it.
 
 <details>

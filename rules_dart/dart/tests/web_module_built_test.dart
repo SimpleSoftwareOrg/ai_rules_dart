@@ -22,10 +22,13 @@ void main(List<String> args) {
     final defined = <String>[];
     for (final module in modules) {
       for (final Map<String, dynamic> file in filesOf(module)) {
-        expect(defined, containsAll(file['imports'] as List));
-        defined.addAll((file['libraries'] as List).cast<String>());
+        final libraries = file['libraries'] as Map<String, dynamic>;
+        for (final Object? imports in libraries.values) {
+          expect(defined, containsAll(imports! as List));
+        }
+        defined.addAll(libraries.keys);
         final String text = File('$module/${file['path']}').readAsStringSync();
-        for (final library in file['libraries'] as List) {
+        for (final String library in libraries.keys) {
           expect(text, contains('dartDevEmbedder.defineLibrary("$library"'));
         }
         expect(File('$module/${file['path']}.map').existsSync(), isTrue);

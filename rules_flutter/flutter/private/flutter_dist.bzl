@@ -3,9 +3,9 @@
 load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
-load("//flutter:providers.bzl", "FlutterBundleInfo")
+load("//flutter:providers.bzl", "FlutterBundleInfo", "FlutterWebInfo")
 load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
-load("//flutter/private:debug_guard.bzl", "ship_refusal")
+load("//flutter/private:debug_guard.bzl", "ship_refusal", "unoptimized_wasm_refusal")
 load(
     "//flutter/private:flutter_bundle_info.bzl",
     "apple_flutter_bundle_aspect",
@@ -97,6 +97,23 @@ def _version_entry(value, workspace_name):
         return None, runfiles_path(value, workspace_name)
     return value, None
 
+def _refusal(ctx, target, info):
+    """Why `target` must not be shipped, or `""`."""
+    if info.platform == "android":
+        # The variant of an Android app names its mode, so a debug one was asked for.
+        return ""
+
+    # The provider is public: a rule of a user may make one without this newer field.
+    if FlutterWebInfo in target and getattr(target[FlutterWebInfo], "unoptimized_wasm", False):
+        return unoptimized_wasm_refusal(ctx.label, target.label)
+    return ship_refusal(
+        ctx.label,
+        target.label,
+        info.mode,
+        ctx.attr._build_mode[BuildModeInfo],
+        only_unasked = True,
+    )
+
 def _flutter_dist_impl(ctx):
     tool = ctx.attr._tool
     is_windows = ctx.target_platform_has_constraint(
@@ -137,14 +154,7 @@ def _flutter_dist_impl(ctx):
             "key": key,
             "platform": info.platform,
             "mode": info.mode,
-            # The variant of an Android app names its mode, so a debug one was asked for.
-            "refusal": "" if info.platform == "android" else ship_refusal(
-                ctx.label,
-                target.label,
-                info.mode,
-                ctx.attr._build_mode[BuildModeInfo],
-                only_unasked = True,
-            ),
+            "refusal": _refusal(ctx, target, info),
             "bundle": runfiles_path(info.bundle, workspace_name),
             "is_directory": info.bundle.is_directory,
             "build_name": build_name,

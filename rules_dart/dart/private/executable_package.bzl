@@ -66,7 +66,8 @@ PUBSPEC_IDENTITY_ATTRS = {
 }
 
 def _states_identity(ctx):
-    return bool(ctx.attr.package or ctx.attr.package_name or ctx.attr.language_version)
+    # `dart_web_test` has none of the three.
+    return any([getattr(ctx.attr, name, None) for name in ("package", "package_name", "language_version")])
 
 def _in_root(path, root):
     """Whether a `short_path` lies under a package root directory."""
