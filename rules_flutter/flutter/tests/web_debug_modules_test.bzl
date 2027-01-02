@@ -5,7 +5,8 @@
 - `debug_compiler = "same"` and the default run the whole-program compile and no module compile;
 - a release and a profile build never compile modules;
 - a target that asks for a setting of the whole-program compilers keeps them under the build setting, and fails
-  when it asks for modules itself.
+  when it asks for modules itself;
+- a closure that compiles to no module fails, and the message names the setting that builds the target.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -88,6 +89,14 @@ def _refused_impl(ctx):
 
 _refused_test = analysistest.make(_refused_impl, expect_failure = True, config_settings = _DBG)
 
+def _no_module_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "_wdm_two_roots compiles Flutter kernel modules, and cannot")
+    asserts.expect_failure(env, "`debug_compiler = \"same\"` on this target compiles the whole program with dart2wasm instead.")
+    return analysistest.end(env)
+
+_no_module_test = analysistest.make(_no_module_impl, expect_failure = True, config_settings = _DBG | _MODULES)
+
 def web_debug_modules_test_suite(name):
     """Registers the applications and the tests.
 
@@ -108,6 +117,7 @@ def web_debug_modules_test_suite(name):
     flutter_web_bundle(name = "_wdm_auto", **app)
     flutter_web_bundle(name = "_wdm_auto_minified", minify_js = "true", **app)
     flutter_web_bundle(name = "_wdm_refused", debug_compiler = "dartdevc", minify_js = "true", renderer = "skwasm", **app)
+    flutter_web_bundle(name = "_wdm_two_roots", **(app | {"deps": ["//flutter/tests/two_roots_fixture:join"]}))
 
     tests = []
     for suffix, rule, target in [
@@ -119,6 +129,7 @@ def web_debug_modules_test_suite(name):
         ("release", _release_by_setting_test, "_wdm_modules"),
         ("profile", _profile_by_setting_test, "_wdm_modules"),
         ("refused", _refused_test, "_wdm_refused"),
+        ("no_module", _no_module_test, "_wdm_two_roots"),
     ]:
         rule(name = "%s_%s" % (name, suffix), target_under_test = target)
         tests.append("%s_%s" % (name, suffix))

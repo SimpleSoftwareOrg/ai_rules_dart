@@ -2176,7 +2176,7 @@ def _no_shared_source(own_paths, owned):
             return False
     return True
 
-def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None, closure = None):
+def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None, closure = None, way_out = None):
     """The kernel tools a debug Flutter program compiles its entry module with, failing when it cannot.
 
     A debug `flutter_test`, `flutter_application` and `flutter_kernel_target`
@@ -2193,6 +2193,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
       packages: The synthesized `DartPackageInfo` list for the target.
       what: Optional name of the calling function, for a custom rule's message.
       closure: The `flutter_closure_packages` of `deps`, when the caller has it; read here otherwise.
+      way_out: Optional sentence below the reasons: how the target builds without modules.
 
     Returns:
       The kernel tools struct from `flutter_kernel_tools_for`.
@@ -2260,7 +2261,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
     if duplicate != None:
         reasons.append(duplicated_source_message(duplicate, str(ctx.label), main))
     if reasons:
-        fail("%s compiles Flutter kernel modules, and cannot:\n%s" % (who, "\n".join(["  - " + r for r in reasons])))
+        fail("%s compiles Flutter kernel modules, and cannot:\n%s%s" % (who, "\n".join(["  - " + r for r in reasons]), "\n" + way_out if way_out else ""))
     return tools
 
 def compile_flutter_modular_test_kernel(

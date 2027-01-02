@@ -401,7 +401,13 @@ def _web_compile_modules(ctx, flutter_sdk_info, wrapped, packages, lib_root, web
       `_web_write_bundle` adds to the bundle.
     """
     own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
-    tools = flutter_module_tools(ctx, flutter_sdk_info, own_files, packages)
+    tools = flutter_module_tools(
+        ctx,
+        flutter_sdk_info,
+        own_files,
+        packages,
+        way_out = "`debug_compiler = \"same\"` on this target compiles the whole program with %s instead." % ctx.attr.compiler,
+    )
     generated = [struct(uri = app_scheme_location(wrapped.registrant).uri, file = wrapped.registrant)]
     if web_plugins_stub != None:
         generated.append(struct(uri = "package:flutter_web_plugins/flutter_web_plugins.dart", file = web_plugins_stub))
