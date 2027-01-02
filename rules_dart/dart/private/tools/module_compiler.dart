@@ -2822,6 +2822,9 @@ class Compiler {
         changed.forEach(state.incrementalCompiler!.invalidate);
         timing?.fact('changed', changedSources);
       } else {
+        if (persistent && kept != null) {
+          _moveSameOutlines(kept, platform, outlines, inputDigests);
+        }
         state = await fe.initializeIncrementalCompiler(
           kept,
           {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
@@ -6248,6 +6251,48 @@ void _keepOneOutlinePerLibrary(
         for (final Library library in input.component.libraries)
           library.importUri: uri,
     });
+}
+
+/// Hands each of [outlines] that the front end has not loaded the one it loaded
+/// with the same [digests] entry from another path, in place of reading it.
+///
+/// A build often has one module in two configurations whose outlines are the
+/// same bytes: that of the packages, and that of an app whose fix-up of a
+/// module changed nothing. A worker that serves both in turn read every outline
+/// again at each turn, as [_keepOneOutlinePerLibrary] leaves it one of the two.
+///
+/// The front end knows an outline by its path and digest, so the entry moves to
+/// the path this request gives: what the compile says of its inputs names the
+/// request's own files. An outline this request names stays where it is, and
+/// one with other bytes is read.
+void _moveSameOutlines(
+  fe.InitializedCompilerState state,
+  Uri platform,
+  List<Uri> outlines,
+  Map<Uri, List<int>> digests,
+) {
+  final Map<Uri, WorkerInputComponent> cache = state.workerInputCache!;
+  final Map<Uri, Uri> owners = state.workerInputCacheLibs!;
+  final Set<Uri> named = {platform, ...outlines};
+  final free = <String, Uri>{
+    for (final MapEntry(key: Uri uri, value: input) in cache.entries)
+      if (!named.contains(uri)) _hex(input.digest): uri,
+  };
+  if (free.isEmpty) return;
+  for (final Uri uri in outlines) {
+    final String digest = _hex(digests[uri]!);
+    final WorkerInputComponent? old = cache[uri];
+    if (old != null && _hex(old.digest) == digest) continue;
+    final Uri? from = free.remove(digest);
+    if (from == null) continue;
+    for (final Library library in old?.component.libraries ?? const []) {
+      if (owners[library.importUri] == uri) owners.remove(library.importUri);
+    }
+    final WorkerInputComponent input = cache[uri] = cache.remove(from)!;
+    for (final Library library in input.component.libraries) {
+      owners[library.importUri] = uri;
+    }
+  }
 }
 
 /// The path of a multi-root [file] below its root: the key a module index

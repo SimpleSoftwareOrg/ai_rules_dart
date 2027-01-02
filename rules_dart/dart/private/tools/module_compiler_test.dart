@@ -346,6 +346,12 @@ ProcessResult _run(List<String> args, {Map<String, String>? environment}) {
   );
 }
 
+/// The request [args] for a Flutter app's VM.
+List<String> _forFlutter(List<String> args) => [
+  for (final arg in args)
+    if (arg == 'vm') 'flutter' else arg,
+];
+
 /// The request [args] for the web: JavaScript in place of kernels.
 List<String> _forWeb(List<String> args) => [
   for (final arg in args)
@@ -1359,6 +1365,162 @@ String web() => '';
       expect(await worker.close(), 0);
       expect(worker.log, isNot(contains('module_compiler:')));
     });
+
+    // The two configurations above hold the same bytes, as those of a package
+    // and of an app's fix-up that changed nothing do.
+    for (final (String target, List<String> Function(List<String>) forTarget)
+        in <(String, List<String> Function(List<String>))>[
+          ('the VM', (args) => args),
+          ('Flutter', _forFlutter),
+          ('the web', _forWeb),
+        ]) {
+      group('for $target, with outlines of the same bytes under two paths', () {
+        List<String> request(String config, String out) => forTarget(
+          _moduleArgs(
+            'platform',
+            deps: ['plugin', 'idle'],
+            out: out,
+            inputs: {
+              for (final dep in ['plugin', 'idle'])
+                dep: '$config/$dep.koutline',
+            },
+          ),
+        );
+
+        /// Serves [configs] in turn, as Bazel asks for it, and compares all that
+        /// each request writes with a compile of its own. Returns how many
+        /// outlines each loaded.
+        Future<List<int>> serve(
+          List<({String config, void Function() before})> configs,
+        ) async {
+          final _Worker worker = await _Worker.start(
+            flags: ['--worker-timing'],
+          );
+          for (final (int i, (:config, :before)) in configs.indexed) {
+            before();
+            _compile(request(config, 'cold$i'));
+            final ({int exitCode, String output}) result = await worker.request(
+              request(config, 'warm$i'),
+              inputs: _sent(['x', 'y']),
+            );
+            expect(result.exitCode, 0, reason: 'request $i: ${result.output}');
+            for (final tree in ['platform.kmod', 'platform.koutline']) {
+              expect(
+                _sameTree('warm$i/$tree', 'cold$i/$tree'),
+                isTrue,
+                reason: 'request $i: $tree',
+              );
+            }
+            final String unused = _text('warm$i/platform.unused');
+            expect(unused, _text('cold$i/platform.unused'));
+            expect(unused, contains('$config/idle.koutline/outline.dill'));
+            expect(
+              _text('warm$i/platform.excluded'),
+              _text('cold$i/platform.excluded'),
+            );
+          }
+          expect(await worker.close(), 0);
+          return [
+            for (final Match match in RegExp(
+              r' loaded=(\d+) ',
+            ).allMatches(worker.log))
+              int.parse(match[1]!),
+          ];
+        }
+
+        setUp(() {
+          _write('idle/lib/idle.dart', 'int idle() => 0;\n');
+          for (final config in ['x', 'y']) {
+            for (final module in ['plugin', 'idle']) {
+              _compile(forTarget(_moduleArgs(module, out: config)));
+            }
+          }
+        });
+
+        test('reads each of them once', () async {
+          expect(
+            _read('x/plugin.koutline/outline.dill'),
+            _read('y/plugin.koutline/outline.dill'),
+          );
+          expect(
+            await serve([
+              for (final config in ['x', 'y', 'x', 'y', 'y', 'x'])
+                (config: config, before: () {}),
+            ]),
+            [2, 0, 0, 0, 0, 0],
+          );
+        });
+
+        test('takes its own when the bytes of one path change', () async {
+          void edit(String config, String from, String to) {
+            _edit('plugin/lib/plugin.dart', from, to);
+            _compile(forTarget(_moduleArgs('plugin', out: config)));
+          }
+
+          const one = 'Object get token => _token;';
+          const two = 'Object get token => _token;\n\n  int get added => 1;';
+          expect(
+            await serve([
+              (config: 'x', before: () {}),
+              (config: 'y', before: () {}),
+              // Only `y` has the new member, then both have, then only `x`.
+              (config: 'y', before: () => edit('y', one, two)),
+              (config: 'x', before: () {}),
+              (config: 'y', before: () {}),
+              (
+                config: 'x',
+                before: () =>
+                    _compile(forTarget(_moduleArgs('plugin', out: 'x'))),
+              ),
+              (config: 'y', before: () => edit('y', two, one)),
+              (config: 'x', before: () {}),
+            ]),
+            [2, 0, 1, 1, 1, 0, 1, 1],
+          );
+        });
+
+        test('answers a request that names both as a compile of its own '
+            'does', () async {
+          List<String> both(String out) => [
+            ...request('x', out),
+            '--input-kmod',
+            'y/plugin.koutline',
+          ];
+          final ProcessResult cold = _run(both('cold'));
+          final _Worker worker = await _Worker.start();
+          for (final config in ['x', 'y']) {
+            final Map<String, Uint8List> inputs = _sent(['x', 'y']);
+            final ({int exitCode, String output}) before = await worker.request(
+              request(config, 'before$config'),
+              inputs: inputs,
+            );
+            expect(before.exitCode, 0, reason: before.output);
+            final ({int exitCode, String output}) named = await worker.request(
+              both('both$config'),
+              inputs: inputs,
+            );
+            expect(
+              named.exitCode,
+              cold.exitCode,
+              reason: 'by itself: ${cold.stderr}\nhere: ${named.output}',
+            );
+            final ({int exitCode, String output}) after = await worker.request(
+              request(config, 'after$config'),
+              inputs: inputs,
+            );
+            expect(after.exitCode, 0, reason: after.output);
+            expect(
+              _sameTree(
+                'after$config/platform.kmod',
+                'before$config/platform.kmod',
+              ),
+              isTrue,
+            );
+          }
+          expect(await worker.close(), 0);
+        });
+      });
+    }
 
     // A pub package goes to another version and back: its outputs keep their
     // paths, and its language version decides what `_` is.
