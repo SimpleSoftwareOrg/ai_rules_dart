@@ -51,6 +51,14 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# Writes the script that loads and starts a program of compiled web modules, for
+# rules_flutter's debug web applications.
+alias(
+    name = "web_module_page_tool",
+    actual = "//dart/private/tools:web_module_page_tool",
+    visibility = ["//visibility:public"],
+)
+
 # The rest of the pinned headless Chrome repository behind the public
 # `@rules_dart//dart/web:chrome_headless_shell` alias, for rules_flutter's
 # `flutter_chrome_headless_shell` alias repository. Manual so wildcard builds
