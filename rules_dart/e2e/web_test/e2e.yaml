@@ -74,6 +74,50 @@ commands:
         - test/report_test.dart 21:20
         - test/report_test.dart 25:20
         - "Skip: not today"
+  - name: a group runs web modules in one browser and clears the storage between files
+    os: [linux, macos]
+    run: bazel test --test_output=all //:web_group_test
+    min_tests_executed: 1
+    expect:
+      output_contains:
+        - "shared: database left, cache left, variable of the top page"
+      test_xml_contains:
+        - testsuite name="test/looks_for_state_test.dart" tests="2" failures="0" errors="0"
+  - name: a file alone shares nothing
+    os: [linux, macos]
+    run: bazel test --test_output=all //:looks_for_state_test
+    min_tests_executed: 1
+    expect:
+      output_contains:
+        - "shared: nothing"
+  - name: a group of web modules names the failing lines
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:web_group_failing_test
+    expect:
+      non_zero: true
+      output_contains:
+        - test/failing_test.dart 8:5
+        - package:web_test/faults.dart 3:18
+        - test/report_test.dart 21:20
+        - test/trace_test.dart 7:18
+      test_xml_contains:
+        - testsuite name="test/passing_test.dart" tests="2" failures="0" errors="0"
+  - name: a file that takes the browser away fails its group, and the next ones run alone
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:web_group_lost_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "//:leaves_page_test broke the browser that the group shares"
+        - "//:passing_test_on_modules alone: passed"
+        - "//:trace_test_on_modules alone: failed"
+      test_xml_contains:
+        - testsuite name="test/passing_test.dart" tests="2" failures="0" errors="0"
+        - broke the browser that the group shares
+  - name: a filter leaves files of a web group nothing to run
+    os: [linux, macos]
+    run: bazel test --test_output=errors --test_filter=another //:web_group_test
+    min_tests_executed: 1
   - name: the parity tests pass as compiled by dart2js
     os: [linux, macos]
     run: bazel test --test_output=errors //:parity

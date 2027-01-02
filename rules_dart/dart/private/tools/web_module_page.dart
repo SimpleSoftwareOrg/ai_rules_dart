@@ -196,26 +196,32 @@ List<WebModuleFile> filesOfProgram(List<WebModule> modules, String entry) {
   ];
 }
 
-/// The script that loads the modules of [entry] and runs its `main`.
+/// The script that loads [files] and runs the `main` of [entry].
+///
+/// The files are those of [filesOfProgram]. Others can be among them: the page
+/// runs no library that the program does not reach.
 ///
 /// Every URL is relative to the page's root, which is [rootDepth] directories
 /// above the one the script is served from.
 ///
 /// With [joined], the page loads these scripts instead of the files. Together
-/// they hold what [filesOfProgram] gives, in that order. Stack traces and load
-/// errors name the files all the same.
+/// they hold [files], in that order. Stack traces and load errors name the files
+/// all the same.
+///
+/// With [clearStorage], the page first clears `localStorage`, `sessionStorage`
+/// and the cookies that it can see.
 ///
 /// A failure to load is written to the console and sent as the
 /// `dartLoadException` event that `package:test`'s page reports to the runner.
 String webModulePageScript({
-  required List<WebModule> modules,
+  required List<WebModuleFile> files,
   required String entry,
   required WebModuleSdk sdk,
   int rootDepth = 0,
   bool nativeNonNullAsserts = false,
   List<JoinedScript> joined = const [],
+  bool clearStorage = false,
 }) {
-  final List<WebModuleFile> files = filesOfProgram(modules, entry);
   final String config = const JsonEncoder.withIndent('  ').convert({
     'entry': entry,
     'root': rootDepth == 0 ? './' : '../' * rootDepth,
@@ -229,6 +235,7 @@ String webModulePageScript({
     ],
     'options': {if (nativeNonNullAsserts) 'nativeNonNullAsserts': true},
     'maxRequests': maxScriptRequests,
+    if (clearStorage) 'clearStorage': true,
   });
   return '$_scriptHead${_asciiOnly(config)}$_scriptTail';
 }
@@ -254,6 +261,22 @@ const String _scriptHead = r'''
   const policy = window.trustedTypes
       ? trustedTypes.createPolicy('rules_dart#modules', {createScriptURL: (url) => url})
       : {createScriptURL: (url) => url};
+
+  if (config.clearStorage) {
+    localStorage.clear();
+    sessionStorage.clear();
+    // A cookie goes only under the path it was set for. The page sees those of
+    // its own directory and of each one above.
+    const parts = location.pathname.split('/').slice(0, -1);
+    for (const cookie of document.cookie.split('; ')) {
+      for (let i = 1; i <= parts.length; i++) {
+        const path = parts.slice(0, i).join('/');
+        for (const at of [path, path + '/']) {
+          if (at) document.cookie = cookie.split('=')[0] + '=; max-age=0; path=' + at;
+        }
+      }
+    }
+  }
 
   let failed = false;
   function fail(message) {

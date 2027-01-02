@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -607,19 +608,8 @@ Future<int> _runUnderRunner({
     configPath: configPath,
   );
   if (browser) {
-    final r = Runfiles.create();
-    final String? chromeKey = env['RULES_DART_CHROME'];
-    if (chromeKey == null || chromeKey.isEmpty) {
-      stderr.writeln(
-        'dart_test: missing RULES_DART_CHROME for a browser test.',
-      );
-      return 1;
-    }
-    final String? fontKey = env['RULES_DART_CHROME_FONTCONFIG'];
-    final String? fontconfig = fontKey == null || fontKey.isEmpty
-        ? null
-        : File(r.rlocation(fontKey)).absolute.path;
-    File(configPath).writeAsStringSync(browserTestConfig);
+    final Map<String, String>? chrome = _prepareBrowser(env, tmp, configPath);
+    if (chrome == null) return 1;
     packageConfig = staging.joinPaths(tmp.path, 'package_config.json');
     writePackageConfig(
       File(packageConfig),
@@ -629,14 +619,7 @@ Future<int> _runUnderRunner({
         manifestLines: workspace.manifestLines,
       ),
     );
-    childEnv.addAll(
-      browserTestEnvironment(
-        chrome: File(r.rlocation(chromeKey)).absolute.path,
-        fontconfig: fontconfig,
-        tmpDir: tmp.path,
-        env: env,
-      ),
-    );
+    childEnv.addAll(chrome);
   }
   final List<String> command = suiteVmCommand(
     dart: vm.dart,
@@ -679,6 +662,31 @@ Future<int> _runUnderRunner({
   return session == null ? code : await session.finish(code);
 }
 
+/// Writes the runner's settings of the pinned Chrome to [configPath] and returns
+/// the environment that names it, or reports that there is none.
+Map<String, String>? _prepareBrowser(
+  Map<String, String> env,
+  Directory tmp,
+  String configPath,
+) {
+  final r = Runfiles.create();
+  final String? chromeKey = env['RULES_DART_CHROME'];
+  if (chromeKey == null || chromeKey.isEmpty) {
+    stderr.writeln('dart_test: missing RULES_DART_CHROME for a browser test.');
+    return null;
+  }
+  final String? fontKey = env['RULES_DART_CHROME_FONTCONFIG'];
+  File(configPath).writeAsStringSync(browserTestConfig);
+  return browserTestEnvironment(
+    chrome: File(r.rlocation(chromeKey)).absolute.path,
+    fontconfig: fontKey == null || fontKey.isEmpty
+        ? null
+        : File(r.rlocation(fontKey)).absolute.path,
+    tmpDir: tmp.path,
+    env: env,
+  );
+}
+
 /// Lays out the modules of a browser test below [tmp] and returns the directory
 /// to serve, or reports why they make no program and returns `null`.
 String? _layOutWebModules(
@@ -694,11 +702,7 @@ String? _layOutWebModules(
       spec: parseWebModulesSpec(File(source.dill).readAsLinesSync()),
       directory: directory,
       testPath: source.testPath,
-      locate: (path) => File(
-        r.rlocation(
-          path.startsWith('../') ? path.substring(3) : '$workspace/$path',
-        ),
-      ).absolute.path,
+      locate: (path) => _locateShortPath(r, workspace, path),
       // A debugger finds the source map of a script by the script's last line.
       join: !debug,
     );
@@ -708,6 +712,11 @@ String? _layOutWebModules(
   }
   return directory.path;
 }
+
+/// The runfile of a `short_path`.
+String _locateShortPath(Runfiles r, String? workspace, String path) => File(
+  r.rlocation(path.startsWith('../') ? path.substring(3) : '$workspace/$path'),
+).absolute.path;
 
 /// A new directory for one run's scratch files, below `TEST_TMPDIR` where
 /// Bazel sets it.
@@ -761,7 +770,10 @@ Future<int> _runGroup(List<String> args, String specKey) async {
   }
   if ((env['COVERAGE_OUTPUT_FILE'] ?? '').isNotEmpty) {
     stderr.writeln(
-      'dart_test_group: a group writes no coverage; these targets do: $labels',
+      spec.browser
+          ? 'dart_test_group: a group of browser tests writes no coverage.'
+          : 'dart_test_group: a group writes no coverage; these targets do: '
+                '$labels',
     );
   }
   if ((int.tryParse(env['TEST_TOTAL_SHARDS'] ?? '') ?? 1) > 1) {
@@ -778,6 +790,16 @@ Future<int> _runGroup(List<String> args, String specKey) async {
       ? null
       : File(manifest).readAsLinesSync();
   final String? workspace = _workspaceName(env, spec.suites.first.dill);
+  if (spec.browser) {
+    return await _BrowserGroup(
+      spec,
+      env: env,
+      manifest: manifest,
+      manifestLines: manifestLines,
+      workspace: workspace,
+      args: launcherArgs,
+    ).run();
+  }
   final Directory tmp = _createScratch(env);
   final String precompiled = staging.joinPaths(tmp.path, 'precompiled');
   final kernels = <File>[];
@@ -868,6 +890,311 @@ Future<int> _runGroup(List<String> args, String specKey) async {
     env: env,
   );
 }
+
+/// Runs the files of a `dart_test_group` of browser tests in one `package:test`
+/// process and one Chrome, one after another.
+///
+/// A file can take the browser from those that come after it. Each of them then
+/// runs in a browser of its own, and that result counts. The file that had the
+/// browser counts as failed whatever it does alone: in the group it did break it.
+class _BrowserGroup {
+  _BrowserGroup(
+    this.spec, {
+    required this.env,
+    required this.manifest,
+    required this.manifestLines,
+    required this.workspace,
+    required this.args,
+  }) : tmp = _createScratch(env);
+
+  final GroupSpec spec;
+  final Map<String, String> env;
+  final String? manifest;
+  final List<String>? manifestLines;
+  final String? workspace;
+  final LauncherArgs args;
+  final Directory tmp;
+  final Runfiles runfiles = Runfiles.create();
+
+  late final Map<String, String> labels = {
+    for (final suite in spec.suites) suite.path: suite.label,
+  };
+  late final String precompiled = staging.joinPaths(tmp.path, 'precompiled');
+  late final String packageConfig = staging.joinPaths(
+    tmp.path,
+    'package_config.json',
+  );
+  late final String configPath = staging.joinPaths(
+    tmp.path,
+    'no_global_config/DartTest.yaml',
+  );
+  late final bool selecting = env['TESTBRIDGE_TEST_ONLY'] != null;
+
+  /// Whether Bazel asked the group to end, as it does when its time is over.
+  bool stopped = false;
+  var _runs = 0;
+
+  String _located(String key) => File(runfiles.rlocation(key)).absolute.path;
+
+  Future<int> run() async {
+    final Map<String, String>? chrome = _prepareBrowser(env, tmp, configPath);
+    if (chrome == null || !_layOut()) return 1;
+    writePackageConfig(
+      File(packageConfig),
+      runtimePackageConfig(
+        env: {...env, ..._childRunfilesEnv(env, manifest)},
+        runfiles: runfiles,
+        manifest: manifest,
+        manifestLines: manifestLines,
+        workspace: workspace,
+        rootsKeys: [for (final s in spec.suites) s.packageRoots],
+      ),
+    );
+    final bool inPlace = _stageSuiteWorkspace(
+      sources: [
+        for (final GroupSuite suite in spec.suites)
+          (testSource: _located(suite.main), testPath: suite.path),
+      ],
+      manifest: manifest,
+      manifestLines: manifestLines,
+      workspace: workspace,
+      tmp: tmp,
+    );
+    final String? directory = _runDirectory(inPlace ? null : tmp.path, env);
+    final List<String> paths = [...labels.keys];
+
+    final (int code, List<int> report) = await _run(
+      paths,
+      directory,
+      chrome,
+      before: const [],
+    );
+    if (stopped) return code;
+    final List<String> lines = _reportLines(report);
+    final LostBrowser? lost = report.isEmpty
+        ? null
+        : lostBrowser(_reportEvents(lines), paths, selecting: selecting);
+    if (lost == null) {
+      return _finishSuiteRun(
+        code: code,
+        report: report,
+        testPath: paths.first,
+        group: labels,
+        env: env,
+      );
+    }
+    return await _finishWithout(lost, lines, directory, chrome);
+  }
+
+  /// Writes the pages of all the files, or reports why a program is none.
+  bool _layOut() {
+    try {
+      layOutWebModuleGroup(
+        tests: [
+          for (final suite in spec.suites)
+            (
+              testPath: suite.path,
+              spec: parseWebModulesSpec(
+                File(_located(suite.dill)).readAsLinesSync(),
+              ),
+            ),
+        ],
+        directory: Directory(precompiled),
+        locate: (path) => _locateShortPath(runfiles, workspace, path),
+      );
+      return true;
+    } on WebModulePageException catch (e) {
+      stderr.writeln('dart_test_group: $e');
+      return false;
+    }
+  }
+
+  /// Runs [paths] in a new browser and returns the exit code and the report.
+  ///
+  /// When Bazel asks the group to end, the file that is running is named and the
+  /// JUnit report is written at once, with the events [before]: only seconds are
+  /// left.
+  Future<(int, List<int>)> _run(
+    List<String> paths,
+    String? directory,
+    Map<String, String> chrome, {
+    required List<Map<String, dynamic>> before,
+  }) async {
+    final String report = staging.joinPaths(
+      tmp.path,
+      'results_${_runs++}.json',
+    );
+    final RandomAccessFile written = (File(report)..createSync()).openSync();
+    final List<String> command = suiteVmCommand(
+      dart: _located(env['RULES_DART_DART']!),
+      runner: _located(env['RULES_DART_TEST_RUNNER']!),
+      precompiled: precompiled,
+      testPath: paths.first,
+      morePaths: paths.sublist(1),
+      concurrency: 1,
+      report: report,
+      env: env,
+      seed: args.seed,
+      coverageFlags: vmFlagsFor(null, env),
+      platform: browserTestPlatform,
+      packageConfig: packageConfig,
+    );
+    final Process vm = await Process.start(
+      command.first,
+      command.sublist(1),
+      workingDirectory: directory,
+      environment: {
+        ..._runnerEnv(
+          env,
+          manifest: manifest,
+          args: args.rest,
+          configPath: configPath,
+        ),
+        ...chrome,
+      },
+      includeParentEnvironment: false,
+      mode: ProcessStartMode.inheritStdio,
+    );
+    final StreamSubscription<ProcessSignal>? signals = Platform.isWindows
+        ? null
+        : ProcessSignal.sigterm.watch().listen((_) {
+            if (stopped) return;
+            stopped = true;
+            written.setPositionSync(0);
+            _reportStop(
+              _reportLines(written.readSync(written.lengthSync())),
+              paths,
+              before,
+            );
+            vm.kill();
+          });
+    final int code = await vm.exitCode;
+    await signals?.cancel();
+    final List<int> result = _readAndClose(written);
+    return (stopped ? _terminated : code, result);
+  }
+
+  /// Names what has no result when the group has to end during a run of [paths].
+  void _reportStop(
+    List<String> lines,
+    List<String> paths,
+    List<Map<String, dynamic>> before,
+  ) {
+    final LostBrowser? lost = lostBrowser(
+      _reportEvents(lines),
+      paths,
+      selecting: selecting,
+    );
+    if (lost == null) return;
+    stderr.writeln('dart_test_group: ${stoppedGroupMessage(lost, labels)}');
+    final List<Map<String, dynamic>> joined = joinReports(
+      before,
+      more: [_reportEvents(_withLostBrowser(lines, lost, stoppedGroupError))],
+    );
+    _writeXml(
+      [
+        for (final event in joined) jsonEncode(event),
+        ..._missingFileEvents(
+          [for (final event in joined) jsonEncode(event)],
+          lost.notStarted,
+          const [],
+          'did not start: the group was stopped',
+        ),
+      ],
+      env,
+      suiteName: null,
+    );
+  }
+
+  /// Runs each file that never started alone, after a run with [lines] lost its
+  /// browser, and reports the whole.
+  Future<int> _finishWithout(
+    LostBrowser lost,
+    List<String> lines,
+    String? directory,
+    Map<String, String> chrome,
+  ) async {
+    stderr.writeln('dart_test_group: ${lostBrowserMessage(lost, labels)}');
+    List<Map<String, dynamic>> joined = joinReports(
+      _reportEvents(_withLostBrowser(lines, lost, brokeBrowserError)),
+      without: lost.notStarted,
+    );
+    for (final String path in lost.notStarted) {
+      final (int code, List<int> report) = await _run(
+        [path],
+        directory,
+        chrome,
+        before: joined,
+      );
+      if (stopped) return code;
+      final (int verdict, List<String>? result) = _judgeSuiteRun(
+        code: code,
+        report: report,
+        testPath: path,
+        env: env,
+      );
+      final String label = labels[path]!;
+      stderr.writeln(
+        'dart_test_group: $label alone: ${verdict == 0 ? 'passed' : 'failed'}',
+      );
+      joined = joinReports(
+        joined,
+        more: [
+          _reportEvents(
+            result ??
+                _missingFileEvents(
+                  const [],
+                  [path],
+                  const [],
+                  'left no report',
+                ),
+          ),
+        ],
+      );
+    }
+    final List<String> silent = filesWithoutTest(joined, [
+      for (final path in labels.keys)
+        if (path != lost.running && !lost.notStarted.contains(path)) path,
+    ], selecting: selecting);
+    if (silent.isNotEmpty) {
+      stderr.writeln(
+        silentMembersMessage([for (final f in silent) labels[f]!]),
+      );
+    }
+    final List<String> events = [for (final event in joined) jsonEncode(event)];
+    _writeXml(
+      [
+        ...events,
+        ..._missingFileEvents(events, silent, const [], 'reported no test'),
+      ],
+      env,
+      suiteName: null,
+    );
+    return 1;
+  }
+}
+
+/// The exit code of a process that SIGTERM ended, as a shell reports it.
+const _terminated = 143;
+
+/// [lines] with an [error] for each test that has no result of its own, and for
+/// the file that had the browser.
+List<String> _withLostBrowser(
+  List<String> lines,
+  LostBrowser lost,
+  String error,
+) => [
+  ...lines,
+  for (final id in lost.cutOff)
+    jsonEncode({
+      'type': 'error',
+      'testID': id,
+      'error': error,
+      'stackTrace': '',
+    }),
+  ..._errorEvents(unfinishedTests(lines) ?? const [], error),
+  ..._missingFileEvents(lines, [?lost.running], const [], error),
+];
 
 /// The directory the VM runs in: [base] (the workspace's runfiles, `null` for
 /// this process's own directory), or the test's project directory in it.
@@ -1311,6 +1638,44 @@ int _finishSuiteRun({
   required Map<String, String> env,
   Map<String, String>? group,
 }) {
+  final (int exitCode, List<String>? lines) = _judgeSuiteRun(
+    code: code,
+    report: report,
+    testPath: testPath,
+    env: env,
+    group: group,
+  );
+  if (lines != null) {
+    _writeXml(lines, env, suiteName: group == null ? testPath : null);
+  }
+  return exitCode;
+}
+
+/// Writes the JUnit report where Bazel asks for it.
+void _writeXml(
+  List<String> lines,
+  Map<String, String> env, {
+  required String? suiteName,
+}) {
+  final String? xmlOutput = env['XML_OUTPUT_FILE'];
+  if (xmlOutput == null) return;
+  File(xmlOutput).writeAsStringSync(junitXml(lines, suiteName: suiteName));
+}
+
+/// The lines of a report. A process that ended inside a character leaves half
+/// of it in the file.
+List<String> _reportLines(List<int> report) =>
+    const LineSplitter().convert(utf8.decode(report, allowMalformed: true));
+
+/// Maps the suite's exit code onto Bazel's, and returns it with the lines of the
+/// report: null where there is none, otherwise with what was found out added.
+(int, List<String>?) _judgeSuiteRun({
+  required int code,
+  required List<int> report,
+  required String testPath,
+  required Map<String, String> env,
+  Map<String, String>? group,
+}) {
   // A filter that selects nothing here, or a shard that drew no cases, is not
   // a failure: `bazel test //... --test_filter=x` has to pass every target the
   // filter does not touch.
@@ -1320,11 +1685,8 @@ int _finishSuiteRun({
 
   // `package:test` writes its report from the start. A run that left none
   // failed already, or ended as if it had passed without having run as one.
-  if (report.isEmpty && exitCode != 0) return exitCode;
-  // A process that ended inside a character leaves half of it in the file.
-  List<String> lines = const LineSplitter().convert(
-    utf8.decode(report, allowMalformed: true),
-  );
+  if (report.isEmpty && exitCode != 0) return (exitCode, null);
+  List<String> lines = _reportLines(report);
   final List<UnfinishedTest>? unfinished = unfinishedTests(lines);
   if (unfinished != null) {
     if (exitCode == 0) exitCode = 1;
@@ -1399,13 +1761,7 @@ int _finishSuiteRun({
     }
   }
 
-  final String? xmlOutput = env['XML_OUTPUT_FILE'];
-  if (xmlOutput != null) {
-    File(xmlOutput).writeAsStringSync(
-      junitXml(lines, suiteName: group == null ? testPath : null),
-    );
-  }
-  return exitCode;
+  return (exitCode, lines);
 }
 
 /// A test the report says started and does not say finished.

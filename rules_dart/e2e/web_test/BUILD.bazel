@@ -3,6 +3,7 @@ load(
     "dart_analysis_config",
     "dart_analysis_options",
     "dart_library",
+    "dart_test_group",
     "dart_web_test",
 )
 
@@ -70,13 +71,58 @@ TEST_DEPS = [
     ]
 ]
 
-dart_web_test(
-    name = "maps_test",
+[
+    dart_web_test(
+        name = name,
+        size = "small",
+        compiler = "dartdevc",
+        main = "test/%s.dart" % name,
+        pubspec = "pubspec.yaml",
+        deps = TEST_DEPS,
+    )
+    for name in [
+        "leaves_page_test",
+        "leaves_state_test",
+        "looks_for_state_test",
+        "maps_test",
+    ]
+]
+
+# The same files in one browser.
+dart_test_group(
+    name = "web_group_test",
     size = "small",
-    compiler = "dartdevc",
-    main = "test/maps_test.dart",
-    pubspec = "pubspec.yaml",
-    deps = TEST_DEPS,
+    tests = [
+        ":async_test_on_modules",
+        ":conditional_test_on_modules",
+        ":deferred_test_on_modules",
+        ":leaves_state_test",
+        ":looks_for_state_test",
+        ":maps_test",
+        ":passing_test_on_modules",
+    ],
+)
+
+dart_test_group(
+    name = "web_group_failing_test",
+    size = "small",
+    tests = [
+        ":failing_test_on_modules",
+        ":passing_test_on_modules",
+        ":report_test_on_modules",
+        ":trace_test_on_modules",
+    ],
+)
+
+dart_test_group(
+    name = "web_group_lost_test",
+    size = "small",
+    tests = [
+        ":async_test_on_modules",
+        ":leaves_page_test",
+        ":passing_test_on_modules",
+        ":trace_test_on_modules",
+    ],
 )
 
 # What a second web compiler must not change: each test prints what it sees, and

@@ -50,6 +50,9 @@ WebModulesSpec parseWebModulesSpec(List<String> lines) {
   );
 }
 
+/// A browser test: where `package:test` looks for it, and its program.
+typedef WebTestProgram = ({String testPath, WebModulesSpec spec});
+
 /// Fills [directory] with what the page of [testPath] needs.
 ///
 /// The page part lies where the page of `package:test` asks for the compiled
@@ -68,84 +71,164 @@ void layOutWebModules({
   required String testPath,
   required String Function(String shortPath) locate,
   bool join = true,
+}) => layOutWebModuleGroup(
+  tests: [(testPath: testPath, spec: spec)],
+  directory: directory,
+  locate: locate,
+  join: join,
+);
+
+/// Fills [directory] as [layOutWebModules] does, for [tests] that run one after
+/// another in one browser.
+///
+/// The script of what the tests depend on is one for all of them, so that the
+/// browser compiles it once. Where that cannot be, as two tests would find
+/// other sources behind the same library, each page loads its files one by one.
+///
+/// Every page but that of a single test clears what the one before left in the
+/// storage and the cookies.
+void layOutWebModuleGroup({
+  required List<WebTestProgram> tests,
+  required Directory directory,
+  required String Function(String shortPath) locate,
+  bool join = true,
 }) {
-  final List<WebModule> modules = [
-    for (final String path in spec.modules)
-      WebModule.read(
-        locate(path),
-        name: path,
-        url: 'modules/${_withoutUp(path)}',
-      ),
-  ];
-  void link(String url, String shortPath) =>
-      _linkOrCopy(locate(shortPath), '${directory.path}/$url');
-  for (final String path in spec.modules) {
-    link('modules/${_withoutUp(path)}', path);
+  final read = <String, WebModule>{};
+  for (final String path in {for (final test in tests) ...test.spec.modules}) {
+    final url = 'modules/${_withoutUp(path)}';
+    read[path] = WebModule.read(locate(path), name: path, url: url);
+    _linkOrCopy(locate(path), '${directory.path}/$url');
   }
-  link('sdk/ddc_module_loader.js', spec.moduleLoader);
-  link('sdk/dart_sdk.js', spec.dartSdk);
-  link('sdk/dart_sdk.js.map', spec.dartSdkMap);
-  link('sdk/dart_stack_trace_mapper.js', spec.stackTraceMapper);
-  final String script = webModulePageScript(
-    modules: modules,
-    entry: spec.entry,
-    sdk: (
-      moduleLoader: 'sdk/ddc_module_loader.js',
-      dartSdk: 'sdk/dart_sdk.js',
-      stackTraceMapper: 'sdk/dart_stack_trace_mapper.js',
-    ),
-    rootDepth: '/'.allMatches(testPath).length,
-    nativeNonNullAsserts: spec.nativeNonNullAsserts,
-    joined: join ? _joinScripts(modules, spec.entry, directory) : const [],
-  );
-  File('${directory.path}/$testPath.browser_test.dart.js')
-    ..createSync(recursive: true)
-    ..writeAsStringSync(script);
+  final WebModulesSpec sdk = tests.first.spec;
+  for (final (url, shortPath) in [
+    ('sdk/ddc_module_loader.js', sdk.moduleLoader),
+    ('sdk/dart_sdk.js', sdk.dartSdk),
+    ('sdk/dart_sdk.js.map', sdk.dartSdkMap),
+    ('sdk/dart_stack_trace_mapper.js', sdk.stackTraceMapper),
+  ]) {
+    _linkOrCopy(locate(shortPath), '${directory.path}/$url');
+  }
+  final List<_Program> programs = [
+    for (final test in tests)
+      _Program.of([
+        for (final path in test.spec.modules) read[path]!,
+      ], test.spec.entry),
+  ];
+  final List<WebModuleFile>? shared = join
+      ? _sharedFiles(programs, directory)
+      : null;
+  final JoinedScript? sharedScript = shared == null || shared.isEmpty
+      ? null
+      : _writeJoined('joined/deps.js', shared, directory);
+  for (final (i, test) in tests.indexed) {
+    final _Program program = programs[i];
+    final String script = webModulePageScript(
+      files: shared == null ? program.files : [...shared, ...program.own],
+      entry: test.spec.entry,
+      sdk: (
+        moduleLoader: 'sdk/ddc_module_loader.js',
+        dartSdk: 'sdk/dart_sdk.js',
+        stackTraceMapper: 'sdk/dart_stack_trace_mapper.js',
+      ),
+      rootDepth: '/'.allMatches(test.testPath).length,
+      nativeNonNullAsserts: test.spec.nativeNonNullAsserts,
+      joined: [
+        if (shared != null) ...[
+          ?sharedScript,
+          _writeJoined(
+            tests.length == 1 ? 'joined/main.js' : 'joined/$i/main.js',
+            program.own,
+            directory,
+          ),
+        ],
+      ],
+      clearStorage: tests.length > 1,
+    );
+    File('${directory.path}/${test.testPath}.browser_test.dart.js')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(script);
+  }
+}
+
+/// The files of a program: those before the first file of the module that
+/// defines its entry, and the rest.
+class _Program {
+  _Program(this.dependencies, this.own);
+
+  factory _Program.of(List<WebModule> modules, String entry) {
+    final List<WebModuleFile> files = filesOfProgram(modules, entry);
+    final WebModule module = modules.firstWhere(
+      (module) => module.files.any((file) => file.libraries.containsKey(entry)),
+    );
+    final int cut = files.indexWhere(module.files.contains);
+    return _Program(files.sublist(0, cut), files.sublist(cut));
+  }
+
+  final List<WebModuleFile> dependencies;
+  final List<WebModuleFile> own;
+
+  List<WebModuleFile> get files => [...dependencies, ...own];
 }
 
 /// What every file of the compiler begins with. Another beginning could be a
 /// `"use strict"`, which in a joined script would hold for the wrong files.
 final Uint8List _fileStart = ascii.encode('dartDevEmbedder.');
 
-/// Writes the files of the program of [entry] into two scripts below
-/// [directory], where the files themselves are: one ends before the first file
-/// of the module that defines [entry], the other has the rest.
+/// The files that any of [programs] depends on, for one script, or null when
+/// the files cannot be joined.
 ///
-/// Returns nothing, and the page loads the files one by one, when a file does
-/// not begin as the compiler writes it.
-List<JoinedScript> _joinScripts(
-  List<WebModule> modules,
-  String entry,
+/// That is when a file does not begin as the compiler writes it, and when a page
+/// would get two files that define the same library.
+List<WebModuleFile>? _sharedFiles(
+  List<_Program> programs,
   Directory directory,
 ) {
-  final List<WebModuleFile> files = filesOfProgram(modules, entry);
-  final contents = <Uint8List>[];
-  for (final file in files) {
-    final Uint8List bytes;
-    try {
-      bytes = File('${directory.path}/${file.url}').readAsBytesSync();
-    } on FileSystemException catch (e) {
-      throw WebModulePageException(
-        'cannot read ${file.url}, which the index of its web module names: '
-        '${e.message}',
-      );
+  final Set<WebModuleFile> shared = {
+    for (final program in programs) ...program.dependencies,
+  };
+  final definedBy = <String, WebModuleFile>{};
+  for (final file in shared) {
+    for (final String library in file.libraries.keys) {
+      if (definedBy.putIfAbsent(library, () => file) != file) return null;
     }
-    if (!_startsWith(bytes, _fileStart)) return const [];
-    contents.add(bytes);
   }
-  final WebModule own = modules.firstWhere(
-    (module) => module.files.any((file) => file.libraries.containsKey(entry)),
+  for (final program in programs) {
+    for (final WebModuleFile file in program.own) {
+      if (file.libraries.keys.any(definedBy.containsKey)) return null;
+    }
+  }
+  for (final WebModuleFile file in {
+    ...shared,
+    for (final p in programs) ...p.own,
+  }) {
+    if (!_startsWith(_read(file, directory), _fileStart)) return null;
+  }
+  return shared.toList();
+}
+
+Uint8List _read(WebModuleFile file, Directory directory) {
+  try {
+    return File('${directory.path}/${file.url}').readAsBytesSync();
+  } on FileSystemException catch (e) {
+    throw WebModulePageException(
+      'cannot read ${file.url}, which the index of its web module names: '
+      '${e.message}',
+    );
+  }
+}
+
+/// Writes [files] into the script [url] below [directory], where the files
+/// themselves are.
+JoinedScript _writeJoined(
+  String url,
+  List<WebModuleFile> files,
+  Directory directory,
+) {
+  final output = File('${directory.path}/$url')..createSync(recursive: true);
+  return (
+    url: url,
+    lines: joinFiles([for (final f in files) _read(f, directory)], output),
   );
-  final int cut = files.indexWhere(own.files.contains);
-  Directory('${directory.path}/joined').createSync(recursive: true);
-  return [
-    for (final (url, part) in [
-      ('joined/deps.js', contents.sublist(0, cut)),
-      ('joined/main.js', contents.sublist(cut)),
-    ])
-      if (part.isNotEmpty)
-        (url: url, lines: joinFiles(part, File('${directory.path}/$url'))),
-  ];
 }
 
 bool _startsWith(Uint8List bytes, Uint8List start) {
