@@ -509,6 +509,16 @@ else:
         # Only its jobs may fail; the default version's stop a release.
         self.assertEqual(job["continue-on-error"], "${{ inputs.rehearse || matrix.version != '' }}")
 
+    def test_only_the_upload_of_the_web_pack_may_fail(self):
+        steps = WORKFLOWS["prebuilt-tools.yaml"]["jobs"]["build"]["steps"]
+        self.assertEqual([step.get("name") for step in steps if step.get("continue-on-error")], ["Upload the web pack"])
+        rest, web = (step["with"] for step in steps if "actions/upload-artifact@" in step.get("uses", ""))
+        directory = "${{ runner.temp }}/prebuilt-tools/"
+        self.assertEqual(rest["path"].split(), (directory + "\n!" + directory + "web_pack-*.tar.gz").split())
+        self.assertEqual(web["path"], directory + "web_pack-*.tar.gz")
+        # `packsBeside` of the release tool finds it by this name.
+        self.assertEqual(web["name"], rest["name"] + "-web_pack")
+
     def test_the_commit_is_handed_on(self):
         for name, module in self.RELEASE.items():
             with self.subTest(name):

@@ -90,7 +90,8 @@ Commands (each takes --module=rules_dart|rules_flutter)
                          widget creation tracking goes into
                          untracked_pack-P.tar.gz, and for debug web applications
                          on modules into web_pack-P.tar.gz; when only such a one
-                         differs, the platform ships without it.
+                         differs, the platform ships without it, and so it does
+                         when web_pack cannot be built.
   tools pack-check --platform=P --out=DIR --work=DIR [--bazel=CMD]
                          Exit 1 unless a real flutter_test of an empty project
                          takes package:flutter from the pack of the archive in
@@ -486,7 +487,7 @@ Future<void> _tools(
       await _toolsBuild(root, set, options);
     case 'pack-check':
       final String platform = _option(options, 'platform');
-      await checkPack(
+      final Map<OwnPack, List<String>> failures = await checkPack(
         (
           root: root,
           work: _option(options, 'work'),
@@ -501,8 +502,10 @@ Future<void> _tools(
             '${Sidecar.baseName(platform)}.tar.gz',
           ),
         ).readAsBytesSync(),
-        _packsBeside(_option(options, 'out'), platform),
+        packsBeside(_option(options, 'out'), platform),
       );
+      _sayWithout('$platform ships', failures);
+      dropPacks(Directory(_option(options, 'out')), platform, failures);
     case 'table':
       _toolsTable(set, options);
     case 'smoke':
@@ -526,13 +529,13 @@ Future<void> _tools(
   }
 }
 
-/// The pack archives a job for [platform] left in [dir].
-Map<OwnPack, List<int>> _packsBeside(String dir, String platform) => {
-  for (final pack in OwnPack.values)
-    if (File(p.join(dir, pack.fileName(platform))) case final File file
-        when file.existsSync())
-      pack: file.readAsBytesSync(),
-};
+/// Logs the packs that [what] without, and why.
+void _sayWithout(String what, Map<OwnPack, List<String>> problems) {
+  for (final MapEntry(key: pack, value: lines) in problems.entries) {
+    stderr.writeln('tools: $what without its ${pack.id}:');
+    lines.forEach((l) => stderr.writeln('  $l'));
+  }
+}
 
 /// Makes the macOS executables among [files] reproducible (see
 /// `normalizeScratchPath`) and signs each again with `codesign`: ad hoc, with
@@ -595,6 +598,7 @@ Future<void> _toolsBuild(
   final String bazelVersion = File(p.join(root, set.module, '.bazelversion'))
       .readAsStringSync();
   final builds = <SetFiles>[];
+  final failures = <OwnPack, List<String>>{};
   for (final n in [1, 2]) {
     final ws = Directory(p.join(work.path, 'build-$n'))
       ..createSync(recursive: true);
@@ -638,18 +642,24 @@ Future<void> _toolsBuild(
       exit(1);
     }
     await _run(bazel, consumerBazelArgs(work.path, n, ['shutdown']), ws.path);
-    builds.add(
-      set.module == 'rules_flutter'
-          ? await addPack((
-              root: root,
-              work: work.path,
-              n: n,
-              platform: platform,
-              bazel: bazel,
-              run: _run,
-            ), set_)
-          : set_,
-    );
+    if (set.module != 'rules_flutter') {
+      builds.add(set_);
+      continue;
+    }
+    final packed = await addPack((
+      root: root,
+      work: work.path,
+      n: n,
+      platform: platform,
+      bazel: bazel,
+      run: _run,
+    ), set_);
+    builds.add(packed.files);
+    for (final MapEntry(:key, :value) in packed.failures.entries) {
+      failures.putIfAbsent(key, () => []).addAll([
+        for (final l in value) 'build $n: $l',
+      ]);
+    }
   }
   final Object? manifest = jsonDecode(utf8.decode(builds.first['tools.json']!));
   final Object? version = manifest is Map<String, Object?>
@@ -663,14 +673,9 @@ Future<void> _toolsBuild(
     stderr.writeln('release: the set is of $version, not "$asked"');
     exit(1);
   }
-  final List<String> all = differences(builds[0], builds[1]);
   // A pack of its own can stay away: a project then compiles the module.
-  final packProblems = <OwnPack, List<String>>{};
-  final problems = <String>[];
-  for (final l in all) {
-    final OwnPack? pack = ownPackOf(l);
-    (pack == null ? problems : packProblems.putIfAbsent(pack, () => [])).add(l);
-  }
+  final (:List<String> problems, :Map<OwnPack, List<String>> packProblems) =
+      sortDifferences(differences(builds[0], builds[1]), failures);
   // A pack that differs must not end as a release without tools.
   if (problems.any((l) => l.contains(packFile))) {
     stderr.writeln('release: ${problems.join('\n')}');
@@ -706,15 +711,9 @@ Future<void> _toolsBuild(
       );
       await _scannerSmoke(scanner, work.path, platform);
     }
+    _sayWithout('${set.module} $version $platform ships', packProblems);
     for (final MapEntry(key: pack, value: files) in split.packs.entries) {
-      if (packProblems[pack] case final List<String> differ) {
-        stderr.writeln(
-          'tools: ${set.module} $version $platform ships without its '
-          '${pack.id}, two builds of it differ:',
-        );
-        differ.forEach((l) => stderr.writeln('  $l'));
-        continue;
-      }
+      if (packProblems.containsKey(pack)) continue;
       final List<int> archive = tarGz(files);
       File(p.join(out.path, pack.fileName(platform))).writeAsBytesSync(archive);
       final String digest = packDigests[pack] = sha256
@@ -828,52 +827,13 @@ void _toolsTable(ToolSet set, Map<String, String> options) {
   final String download =
       options['download'] ??
       'https://github.com/${Platform.environment['GITHUB_REPOSITORY'] ?? 'SimpleSoftwareOrg/ai_rules_dart'}/releases/download';
-  final archives = <Sidecar, List<int>?>{};
-  final scanners = <Sidecar, List<int>?>{};
-  final Map<Sidecar, File> files = {};
-  final Map<Sidecar, File> scannerFiles = {};
-  final packs = <Sidecar, Map<OwnPack, List<int>>>{};
-  if (artifacts.existsSync()) {
-    for (final e in artifacts.listSync(recursive: true)) {
-      final String name = p.basename(e.path);
-      if (e is! File || !name.startsWith('tools-') || !name.endsWith('.json')) {
-        continue;
-      }
-      final s = Sidecar.parse(e.readAsStringSync());
-      if (s.module != set.module) continue;
-      final archive = File(e.path.replaceFirst(RegExp(r'\.json$'), '.tar.gz'));
-      archives[s] = archive.existsSync() ? archive.readAsBytesSync() : null;
-      files[s] = archive;
-      final scanner = File(
-        p.join(p.dirname(e.path), Sidecar.scannerName(s.platform)),
-      );
-      scanners[s] = scanner.existsSync() ? scanner.readAsBytesSync() : null;
-      scannerFiles[s] = scanner;
-      packs[s] = _packsBeside(p.dirname(e.path), s.platform);
-    }
-  }
-  final result = toolsTable(
+  final result = shipTools(
     set: set,
     tag: tag,
     download: download,
-    archives: archives,
-    scanners: scanners,
-    packs: packs,
+    artifacts: artifacts,
+    out: out,
   );
-  for (final MapEntry<Sidecar, List<int>?> e in archives.entries) {
-    if (e.key.sha256 == null) continue;
-    files[e.key]!.copySync(
-      p.join(out.path, assetName(tag, e.key.version, e.key.platform)),
-    );
-    for (final OwnPack pack in e.key.packSha256.keys) {
-      File(p.join(out.path, pack.assetName(tag, e.key.version, e.key.platform)))
-          .writeAsBytesSync(packs[e.key]![pack]!);
-    }
-    if (e.key.pubScannerSha256 == null) continue;
-    scannerFiles[e.key]!.copySync(
-      p.join(out.path, scannerAssetName(tag, e.key.platform)),
-    );
-  }
   File(_option(options, 'table')).writeAsStringSync(
     '${const JsonEncoder.withIndent('  ').convert(result.table)}\n',
   );
@@ -881,16 +841,10 @@ void _toolsTable(ToolSet set, Map<String, String> options) {
   for (final line in result.absent) {
     stderr.writeln('release: built from source on $line');
   }
-  stdout.writeln(
-    toolsNote(
-      table: result.table,
-      differed: result.differed,
-      missing: result.missing,
-      packless: result.packless,
-    ),
-  );
+  stdout.writeln(result.note);
 }
 
+/// Throws when [exe] fails; `main` then ends the program.
 Future<String> _run(
   String exe,
   List<String> args,
@@ -909,8 +863,7 @@ Future<String> _run(
   if (capture) process.stderr.listen(stderr.add);
   final int code = await process.exitCode;
   if (code != 0) {
-    stderr.writeln('release: $exe ${args.join(' ')} failed ($code) in $dir');
-    exit(1);
+    throw StateError('$exe ${args.join(' ')} failed ($code) in $dir');
   }
   return out;
 }

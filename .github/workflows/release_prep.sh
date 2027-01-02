@@ -82,7 +82,8 @@ git rev-parse --verify --quiet "${COMMIT}:${MODULE}" >/dev/null ||
 # The prebuilt tools (`<module>/<table>`, see
 # rules_dart/dart/private/prebuilt_tools.bzl). The release workflow's `tools`
 # jobs leave one artifact per SDK version and platform, which the reusable
-# workflow downloads into prebuilt-tools-<module>-[<version>-]<platform>/ here;
+# workflow downloads into prebuilt-tools-<module>-[<version>-]<platform>/ here,
+# and the web pack beside it in a directory that ends in -web_pack;
 # RELEASE_TOOLS names another directory holding them. `release tools table`
 # checks each archive against its sidecar, copies it to $OUT under its release name (matched by
 # `release_files`) and writes the table, which the archive holds in place of

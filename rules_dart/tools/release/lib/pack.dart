@@ -112,8 +112,8 @@ const _webPage = '''
 </html>
 ''';
 
-/// Runs a program in a directory, failing the release when it fails, and
-/// returns its standard output when captured.
+/// Runs a program in a directory, throwing when it fails, and returns its
+/// standard output when captured.
 typedef Run = Future<String> Function(
   String exe,
   List<String> args,
@@ -314,8 +314,12 @@ Future<void> _mergePacks(
 
 /// [files], a rules_flutter tool set, with the packs its own compiler makes of
 /// `package:flutter` for each lock: one named in `tools.json`, and each
-/// [OwnPack] in its directory.
-Future<SetFiles> addPack(PackJob job, SetFiles files) async {
+/// [OwnPack] in its directory. `failures` says why there is none of a pack that
+/// is not strict.
+Future<({SetFiles files, Map<OwnPack, List<String>> failures})> addPack(
+  PackJob job,
+  SetFiles files,
+) async {
   final manifest =
       jsonDecode(utf8.decode(files['tools.json']!)) as Map<String, Object?>;
   final version = manifest['flutter_version']! as String;
@@ -325,16 +329,16 @@ Future<SetFiles> addPack(PackJob job, SetFiles files) async {
     tarGz(files),
     version: version,
   );
-  final packs = <PackKind, Uint8List>{
-    for (final kind in PackKind.values)
-      kind: await _fill(job, ws, version, kind),
-  };
+  final packs = <PackKind, Uint8List>{};
+  final failures = await _eachKind(PackKind.values, (kind) async {
+    packs[kind] = await _fill(job, ws, version, kind);
+  });
   // For `checkPack`, whose released rules_dart may have no merge tool.
   await _mergePacks(job, ws, File(p.join(job.work, _emptyPack)), const []);
   await _bazel(job, ws, ['shutdown']);
   List<int> json(Map<String, Object?> content) =>
       utf8.encode('${const JsonEncoder.withIndent('  ').convert(content)}\n');
-  return {
+  final all = <String, List<int>>{
     ...files,
     packFile: packs[PackKind.tracked]!,
     'tools.json': json({...manifest, 'module_pack': packFile}),
@@ -347,6 +351,26 @@ Future<SetFiles> addPack(PackJob job, SetFiles files) async {
         }),
       },
   };
+  return (files: all, failures: failures);
+}
+
+/// Runs [step] for each of [kinds], and returns what went wrong with a pack that
+/// is not strict. That of any other one is thrown.
+Future<Map<OwnPack, List<String>>> _eachKind(
+  Iterable<PackKind> kinds,
+  Future<void> Function(PackKind kind) step,
+) async {
+  final failures = <OwnPack, List<String>>{};
+  for (final kind in kinds) {
+    final OwnPack? own = kind.own;
+    try {
+      await step(kind);
+    } on Object catch (e) {
+      if (own == null || own.strict) rethrow;
+      failures[own] = ['$e'];
+    }
+  }
+  return failures;
 }
 
 /// The pack of [kind] with the module for each lock of Flutter [version].
@@ -549,7 +573,10 @@ Future<void> _requireNoneForWasm(
 /// 2026-12-22, the next pair in 110); [_fullCheck] instead compares every
 /// filled lock with the checkout's rules_dart, requires a hit for the locks in
 /// `check/`, and one with the released rules_dart.
-Future<void> checkPack(
+///
+/// Throws at the first thing that is wrong, and returns it instead for a pack
+/// that is not strict: that one must then not ship ([dropPacks]).
+Future<Map<OwnPack, List<String>>> checkPack(
   PackJob job,
   List<int> archive,
   Map<OwnPack, List<int>> packs,
@@ -582,36 +609,155 @@ Future<void> checkPack(
     for (final kind in PackKind.values)
       if (kind.own == null || packs.containsKey(kind.own)) kind,
   ];
+  // Whether another build fetched a pack that is not strict is asked in that
+  // pack's own check.
+  final List<OwnPack> strict = [
+    for (final OwnPack pack in packs.keys)
+      if (pack.strict) pack,
+  ];
+  Iterable<OwnPack> asked(PackKind kind) =>
+      kind.own?.strict ?? true ? strict : packs.keys;
+  final failures = <OwnPack, List<String>>{};
   final bool full = job.platform == _fullCheck;
   if (full) {
     final Directory ws = workspace('pack-check');
-    for (final kind in kinds) {
-      if (kind == PackKind.web) await _requireNoneForWasm(job, ws, packs.keys);
-      for (final File lock in _locks(job.root, version)) {
-        await _compare(job, ws, kind, lock);
-      }
-      for (final File lock in _locks(job.root, version, 'check')) {
-        lock.copySync(p.join(ws.path, 'pubspec.lock'));
-        stdout.writeln('tools: ${p.basename(lock.path)} fills nothing:');
-        await _probeRun(job, ws, kind, 'hit');
-      }
-      await _requireFetched(job, ws, kind, packs.keys);
-    }
+    failures.addAll(
+      await _eachKind(kinds, (kind) async {
+        if (kind == PackKind.web) {
+          await _requireNoneForWasm(job, ws, packs.keys);
+        }
+        for (final File lock in _locks(job.root, version)) {
+          await _compare(job, ws, kind, lock);
+        }
+        for (final File lock in _locks(job.root, version, 'check')) {
+          lock.copySync(p.join(ws.path, 'pubspec.lock'));
+          stdout.writeln('tools: ${p.basename(lock.path)} fills nothing:');
+          await _probeRun(job, ws, kind, 'hit');
+        }
+        await _requireFetched(job, ws, kind, asked(kind));
+      }),
+    );
     await _bazel(job, ws, ['shutdown']);
   }
   final Directory released = workspace('pack-check-released', dartVersion);
   final File common = _locks(job.root, version).first;
-  for (final kind in kinds) {
-    if (full) {
-      common.copySync(p.join(released.path, 'pubspec.lock'));
-      await _probeRun(job, released, kind, 'hit');
-    } else {
-      if (kind == PackKind.web) {
-        await _requireNoneForWasm(job, released, packs.keys);
+  kinds.removeWhere((kind) => failures.containsKey(kind.own));
+  failures.addAll(
+    await _eachKind(kinds, (kind) async {
+      if (full) {
+        common.copySync(p.join(released.path, 'pubspec.lock'));
+        await _probeRun(job, released, kind, 'hit');
+      } else {
+        if (kind == PackKind.web) {
+          await _requireNoneForWasm(job, released, packs.keys);
+        }
+        await _compare(job, released, kind, common);
+        await _requireFetched(job, released, kind, asked(kind));
       }
-      await _compare(job, released, kind, common);
-      await _requireFetched(job, released, kind, packs.keys);
+    }),
+  );
+  await _bazel(job, released, ['shutdown']);
+  return failures;
+}
+
+/// Takes the packs of [failures] out of what the job for [platform] left in
+/// [out]: the archive, and its entry in the sidecar, which then says why.
+void dropPacks(
+  Directory out,
+  String platform,
+  Map<OwnPack, List<String>> failures,
+) {
+  if (failures.isEmpty) return;
+  for (final OwnPack pack in failures.keys) {
+    File(p.join(out.path, pack.fileName(platform))).deleteSync();
+  }
+  final sidecar = File(p.join(out.path, '${Sidecar.baseName(platform)}.json'));
+  sidecar.writeAsStringSync(
+    Sidecar.parse(sidecar.readAsStringSync()).without(failures).encode(),
+  );
+}
+
+/// The pack archives that a job for [platform] left in [dir], or, uploaded
+/// apart, in the directory beside it that ends in the pack's name.
+Map<OwnPack, List<int>> packsBeside(String dir, String platform) {
+  final packs = <OwnPack, List<int>>{};
+  for (final pack in OwnPack.values) {
+    for (final place in [dir, '$dir-${pack.id}']) {
+      final file = File(p.join(place, pack.fileName(platform)));
+      if (file.existsSync()) packs[pack] = file.readAsBytesSync();
     }
   }
-  await _bazel(job, released, ['shutdown']);
+  return packs;
+}
+
+/// What a release ships of the tools its jobs left in [artifacts]: writes the
+/// archives to [out] under their release names, and returns the table, the line
+/// for the notes, and what the log says of what is not there (see [toolsTable],
+/// which refuses what must not ship).
+({Map<String, Object?> table, List<String> absent, String note}) shipTools({
+  required ToolSet set,
+  required String tag,
+  required String download,
+  required Directory artifacts,
+  required Directory out,
+}) {
+  final archives = <Sidecar, List<int>?>{};
+  final scanners = <Sidecar, List<int>?>{};
+  final Map<Sidecar, File> files = {};
+  final Map<Sidecar, File> scannerFiles = {};
+  final packs = <Sidecar, Map<OwnPack, List<int>>>{};
+  if (artifacts.existsSync()) {
+    for (final e in artifacts.listSync(recursive: true)) {
+      final String name = p.basename(e.path);
+      if (e is! File || !name.startsWith('tools-') || !name.endsWith('.json')) {
+        continue;
+      }
+      final s = Sidecar.parse(e.readAsStringSync());
+      if (s.module != set.module) continue;
+      final archive = File(e.path.replaceFirst(RegExp(r'\.json$'), '.tar.gz'));
+      archives[s] = archive.existsSync() ? archive.readAsBytesSync() : null;
+      files[s] = archive;
+      final scanner = File(
+        p.join(p.dirname(e.path), Sidecar.scannerName(s.platform)),
+      );
+      scanners[s] = scanner.existsSync() ? scanner.readAsBytesSync() : null;
+      scannerFiles[s] = scanner;
+      packs[s] = packsBeside(p.dirname(e.path), s.platform);
+    }
+  }
+  final result = toolsTable(
+    set: set,
+    tag: tag,
+    download: download,
+    archives: archives,
+    scanners: scanners,
+    packs: packs,
+  );
+  for (final MapEntry<Sidecar, List<int>?> e in archives.entries) {
+    if (e.key.sha256 == null) continue;
+    files[e.key]!.copySync(
+      p.join(out.path, assetName(tag, e.key.version, e.key.platform)),
+    );
+    for (final MapEntry(key: pack, :value) in shippedPacks(
+      e.key,
+      packs[e.key],
+    ).entries) {
+      File(p.join(out.path, pack.assetName(tag, e.key.version, e.key.platform)))
+          .writeAsBytesSync(value);
+    }
+    if (e.key.pubScannerSha256 == null) continue;
+    scannerFiles[e.key]!.copySync(
+      p.join(out.path, scannerAssetName(tag, e.key.platform)),
+    );
+  }
+  return (
+    table: result.table,
+    absent: result.absent,
+    note: toolsNote(
+      table: result.table,
+      differed: result.differed,
+      missing: result.missing,
+      packless: result.packless,
+    ),
+  );
 }

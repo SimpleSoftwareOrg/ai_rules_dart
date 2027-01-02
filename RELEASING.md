@@ -501,7 +501,10 @@ for Flutter's):
   differ it writes only the sidecar, listing the files that differed, and that platform ships nothing: it builds
   its tools from source. When only one of these two packs differs, the platform ships without that archive, and the job's log
   and summary, a warning of the release and its notes say so: with `test_track_widget_creation` off, or with
-  `web_debug_compiler=dartdevc`, a project there compiles `package:flutter` itself. A build that fails fails the job, and `release` needs every `tools` job.
+  `web_debug_compiler=dartdevc`, a project there compiles `package:flutter` itself. The web pack is for an experimental
+  setting, so it never holds up a release: also when it cannot be built, fails its check or is not uploaded, the
+  platform ships without it alone, with a warning of the job and a sentence in the notes. Any other
+  build that fails fails the job, and `release` needs every `tools` job.
   Two checks also fail the job, because each ran on no machine before the archive shipped (#909: 0.44.0 shipped an
   ELF pub scanner for macOS, and its `dartaotruntime` was killed, exit 137, at every pub fetch): a macOS set that
   holds an ELF image, and a scanner archive that, unpacked and run on the job's own host as a pub fetch runs it

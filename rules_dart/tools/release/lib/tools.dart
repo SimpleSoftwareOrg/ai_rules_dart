@@ -153,19 +153,36 @@ const String pubScannerDir = 'pub_scanner/';
 enum OwnPack {
   /// Without widget creation tracking, for a project that turns
   /// `//flutter:test_track_widget_creation` off.
-  untracked('untracked_pack', 'With `test_track_widget_creation` off'),
+  untracked(
+    'untracked_pack',
+    'With `test_track_widget_creation` off',
+    'two builds of it differed there',
+  ),
 
   /// For a debug web application that compiles modules
-  /// (`//flutter:web_debug_compiler`).
-  web('web_pack', 'With `web_debug_compiler=dartdevc`');
+  /// (`//flutter:web_debug_compiler`). Such an application is experimental, so
+  /// its pack never holds up a release: whatever goes wrong with it, the
+  /// platform ships without it.
+  web(
+    'web_pack',
+    'With `web_debug_compiler=dartdevc`',
+    'no archive of it was built, checked and uploaded there',
+    strict: false,
+  );
 
-  const OwnPack(this.id, this.when);
+  const OwnPack(this.id, this.when, this.why, {this.strict = true});
 
   /// Its name in the table, in a sidecar and in the archives' names.
   final String id;
 
   /// How the notes start what they say of a platform without it.
   final String when;
+
+  /// Why a platform is without it, as the notes say it.
+  final String why;
+
+  /// Whether a pack that cannot be built, checked or uploaded fails the job.
+  final bool strict;
 
   /// Its directory in a set.
   String get dir => '$id/';
@@ -322,6 +339,27 @@ List<String> differences(SetFiles a, SetFiles b) {
   return out;
 }
 
+/// The [differences] of two builds, a pack's apart from those of the tools.
+///
+/// [failures] says for a pack that is not strict why a build made none.
+({List<String> problems, Map<OwnPack, List<String>> packProblems})
+sortDifferences(
+  List<String> differences, [
+  Map<OwnPack, List<String>> failures = const {},
+]) {
+  final problems = <String>[];
+  final packProblems = {
+    for (final MapEntry(:key, :value) in failures.entries) key: [...value],
+  };
+  for (final line in differences) {
+    final OwnPack? pack = ownPackOf(line);
+    (pack == null ? problems : packProblems.putIfAbsent(pack, () => [])).add(
+      line,
+    );
+  }
+  return (problems: problems, packProblems: packProblems);
+}
+
 /// A tar archive of [files], gzip-compressed: entries sorted by path, every
 /// one a regular file owned by 0:0 at time 0, executable unless it is JSON.
 /// The same files give the same bytes.
@@ -429,6 +467,21 @@ final class Sidecar {
     );
   }
 
+  /// This one without the packs in [problems], which say why.
+  Sidecar without(Map<OwnPack, List<String>> problems) => Sidecar(
+    module: module,
+    platform: platform,
+    version: version,
+    sha256: sha256,
+    problems: this.problems,
+    pubScannerSha256: pubScannerSha256,
+    packSha256: {
+      for (final MapEntry(:key, :value) in packSha256.entries)
+        if (!problems.containsKey(key)) key: value,
+    },
+    packProblems: {...packProblems, ...problems},
+  );
+
   /// The module directory.
   final String module;
 
@@ -473,11 +526,23 @@ String assetName(String tag, String version, String platform) =>
 String scannerAssetName(String tag, String platform) =>
     '$tag-pub_scanner-$platform.tar.gz';
 
+/// The [packs] of a platform that ship: those with the digest [sidecar] has.
+Map<OwnPack, List<int>> shippedPacks(
+  Sidecar sidecar,
+  Map<OwnPack, List<int>>? packs,
+) => {
+  for (final MapEntry(key: pack, value: digest) in sidecar.packSha256.entries)
+    if (packs?[pack] case final List<int> bytes
+        when sha256.convert(bytes).toString() == digest)
+      pack: bytes,
+};
+
 /// The table a released module reads, from the sidecars the jobs left.
 ///
 /// [archives] maps a sidecar to its archive's bytes (null when it ships
 /// none), [scanners] to its scanner archive's and [packs] to those of its
-/// packs. `packless` names the platforms without a pack that should have one.
+/// packs. `packless` names the platforms without a pack that should have one:
+/// for a pack that is not strict also those whose archive did not arrive.
 /// Throws a [FormatException] for a sidecar of another module, an unknown platform,
 /// a platform listed twice, or an archive whose checksum is not the
 /// sidecar's.
@@ -531,26 +596,27 @@ toolsTable({
         'the archive of ${nameOf(s)} is missing or is not ${s.sha256}',
       );
     }
+    final Iterable<OwnPack> shipped = shippedPacks(s, packs[s]).keys;
+    for (final MapEntry(key: pack, value: digest) in s.packSha256.entries) {
+      if (shipped.contains(pack)) continue;
+      final problem =
+          'the ${pack.id} of ${nameOf(s)} is missing or is not $digest';
+      if (pack.strict) throw FormatException(problem);
+      absent.add('${nameOf(s)}, package:flutter alone: $problem');
+    }
+    for (final pack in {...s.packSha256.keys, ...s.packProblems.keys}) {
+      if (shipped.contains(pack)) continue;
+      packless.putIfAbsent(pack, () => []).add('${s.platform} (${s.version})');
+    }
     byVersion.putIfAbsent(s.version, () => {})[s.platform] = {
       'url': '$download/$tag/${assetName(tag, s.version, s.platform)}',
       'sha256': s.sha256,
-      for (final MapEntry(key: pack, value: digest) in s.packSha256.entries)
+      for (final pack in shipped)
         pack.id: {
           'url': '$download/$tag/${pack.assetName(tag, s.version, s.platform)}',
-          'sha256': digest,
+          'sha256': s.packSha256[pack],
         },
     };
-    for (final OwnPack pack in s.packProblems.keys) {
-      packless.putIfAbsent(pack, () => []).add(nameOf(s));
-    }
-    for (final MapEntry(key: pack, value: digest) in s.packSha256.entries) {
-      final List<int>? packBytes = packs[s]?[pack];
-      if (packBytes == null || sha256.convert(packBytes).toString() != digest) {
-        throw FormatException(
-          'the ${pack.id} of ${nameOf(s)} is missing or is not $digest',
-        );
-      }
-    }
     final String? scanner = s.pubScannerSha256;
     if (scanner == null) continue;
     final List<int>? scannerBytes = scanners[s];
@@ -612,5 +678,5 @@ String toolsNote({
   ];
   return 'Prebuilt tools: ${shipped.isEmpty ? 'none' : shipped.join(', ')}.'
       '${source.isEmpty ? '' : ' Built from source: ${source.join('; ')}.'}'
-      '${[for (final MapEntry(:key, :value) in packless.entries) ' ${key.when}, $_packless: ${value.join(', ')} (two builds of it differed there).'].join()}';
+      '${[for (final MapEntry(:key, :value) in packless.entries) ' ${key.when}, $_packless: ${value.join(', ')} (${key.why}).'].join()}';
 }
