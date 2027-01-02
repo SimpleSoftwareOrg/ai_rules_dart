@@ -1107,7 +1107,6 @@
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg language_version STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg minify_js STRING default="auto"
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg minify_wasm STRING default="auto"
-@rules_flutter//flutter:web.bzl flutter_web_app kwarg module_deps LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg native_modules LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg native_null_assertions BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg optimization_level_js STRING default="auto"
@@ -1122,7 +1121,6 @@
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg strip_wasm BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg track_widget_creation BOOLEAN default=True
-@rules_flutter//flutter:web.bzl flutter_web_app kwarg tracks_modules BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg tree_shake_icons BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg use_local_canvaskit BOOLEAN default=False
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg web_defines STRING_DICT default=(none)
@@ -1152,7 +1150,6 @@
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg main LABEL mandatory
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg minify_js STRING default="auto"
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg minify_wasm STRING default="auto"
-@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg module_deps LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg native_modules LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg native_null_assertions BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg optimization_level_js STRING default="auto"
@@ -1169,7 +1166,6 @@
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg static_assets_url STRING default="/"
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg strip_wasm BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg track_widget_creation BOOLEAN default=True
-@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg tracks_modules BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg tree_shake_icons BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg use_local_canvaskit BOOLEAN default=False
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg web_defines STRING_DICT default=(none)
