@@ -1924,6 +1924,9 @@ dart_test(
         ]
     ],
     main = "format_runner_test.dart",
+    # Alone it takes half of its 300 s limit on Windows; beside the shards of
+    # module_compiler_test it ran out of it.
+    shard_count = 4,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
