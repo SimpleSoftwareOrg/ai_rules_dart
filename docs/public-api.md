@@ -1522,6 +1522,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FlutterWebInfo` (provider)
   - `is_debug` (field)
   - `package_config` (field)
+  - `unoptimized_wasm` (field)
   - `version_file` (field)
 - `FlutterWindowsPluginInfo` (provider)
   - `hdrs` (field)
@@ -1862,6 +1863,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:test_bundle_hub_packages` (bool_flag)
 - `@rules_flutter//flutter:share_platform_modules` (bool_flag)
 - `@rules_flutter//flutter:embed_sources` (bool_flag)
+- `@rules_flutter//flutter:unoptimized_wasm` (bool_flag) **experimental**
 - `@rules_flutter//flutter:embed_test_sources` (bool_flag) **experimental**
 - `@rules_flutter//flutter:test_snapshot` (bool_flag)
 - `@rules_flutter//flutter:flutter_test_part` (bool_flag)

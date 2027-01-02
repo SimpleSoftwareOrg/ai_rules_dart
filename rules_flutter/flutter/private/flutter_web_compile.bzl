@@ -6,6 +6,7 @@ where the icon tree shaker reads a kernel of the program does `dart compile js`
 start from that kernel, so that its front end runs once.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter/private:aot_memory.bzl", "stepped_resource_set")
 load("//flutter/private:app_entrypoint.bzl", "in_place_roots")
 load("//flutter/private:common.bzl", "flutter_build_mode")
@@ -326,6 +327,8 @@ def web_experiment_flags(enable_experiments):
 #   web_compile_inputs: Additional input Files the wrapper needs.
 #   web_guard_tool: Optional `web_guard` executable File, or None.
 #   enable_experiments: Dart language experiments to enable.
+#   unoptimized_wasm: Whether the WASM module ships as dart2wasm generated it
+#       (`leaves_wasm_unoptimized`), without `wasm-opt`.
 #   record_uses: Whether the compile records the program's uses, which the
 #       icon tree shaker reads (a release or profile build that shakes icons).
 
@@ -419,6 +422,7 @@ def make_dart2wasm_request(compile, options, output_wasm, output_mjs, output_sou
         output_mjs = output_mjs,
         output_source_map = output_source_map,
         output_recorded_uses = output_recorded_uses,
+        unoptimized = compile.unoptimized_wasm,
         write_resources = False,
         output_dir = None,
         web_compile_tool = compile.web_compile_tool,
@@ -691,6 +695,31 @@ def _dart2wasm_level(req):
         default_dart2wasm_optimization_level(req.mode),
     )
 
+UNOPTIMIZED_WASM_ATTR = {
+    "_unoptimized_wasm": attr.label(
+        doc = "The //flutter:unoptimized_wasm build setting: whether `wasm-opt` is left out.",
+        default = Label("//flutter:unoptimized_wasm"),
+        providers = [BuildSettingInfo],
+    ),
+}
+
+def leaves_wasm_unoptimized(ctx, mode):
+    """Whether a web target's WASM module ships without the `wasm-opt` run it would have.
+
+    Args:
+        ctx: The rule context, which has `UNOPTIMIZED_WASM_ATTR`, `compiler`
+            and `optimization_level_wasm`.
+        mode: A `web_build_mode` value.
+
+    Returns:
+        False too where there is no such run: under dart2js and at `-O0`.
+    """
+    return (
+        ctx.attr._unoptimized_wasm[BuildSettingInfo].value and
+        ctx.attr.compiler == "dart2wasm" and
+        resolve_web_optimization_level(ctx.attr.optimization_level_wasm, default_dart2wasm_optimization_level(mode)) > 0
+    )
+
 def _dart2wasm_compiler_args(args, req):
     """Append the dart2wasm-only flags: platform, optimization, mode and renderer.
 
@@ -770,7 +799,8 @@ def flutter_dart2wasm_action(ctx, req):
     `wasm-opt`, and an edit that leaves the generated module as it was (code
     the app does not use, a comment that moves no line) does not run it again.
     Without `web_compile_tool` nothing stops the compiler in between, so it is
-    one action then.
+    one action then. With `req.unoptimized` the generated module is the output,
+    and the first action stays the one of the optimized build.
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
@@ -794,7 +824,12 @@ def flutter_dart2wasm_action(ctx, req):
         if source_map != None:
             source_map = ctx.actions.declare_file(unoptimized + ".map")
         args.add("--unoptimized-output=" + module.path)
-        _wasm_opt_action(ctx, req, module, source_map)
+        if req.unoptimized:
+            ctx.actions.symlink(output = req.output_wasm, target_file = module)
+            if source_map != None:
+                ctx.actions.symlink(output = req.output_source_map, target_file = source_map)
+        else:
+            _wasm_opt_action(ctx, req, module, source_map)
 
     if req.output_recorded_uses != None:
         args.add("--recorded-uses=" + req.output_recorded_uses.path)

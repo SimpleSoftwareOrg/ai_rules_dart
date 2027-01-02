@@ -5,7 +5,8 @@ A build without `-c` is a debug build. Before rules_flutter 1.15.0 it was a rele
 - a notice where an app is made (`print_debug_notice`), while the setting is not named;
 - a refusal when a command that ships an app is RUN (`ship_refusal`). Building or testing `//...` stays green;
 - a refusal at analysis for a real iPhone (`plain_iphone_error`), where a debug app closes at once from the home screen;
-- the same refusal to ship for a `flutter_ios_device_debug_app` (`device_debug_refusal`), which is debug with every `-c`.
+- the same refusal to ship for a `flutter_ios_device_debug_app` (`device_debug_refusal`), which is debug with every `-c`;
+- a notice and the refusal to ship for a web app built with `//flutter:unoptimized_wasm`, whose mode says release.
 
 An application follows its own configuration and the engine beside it follows the bundle's. Every rule that puts the two
 together calls `check_one_mode`: with a transition around the application alone the two differ, and such an app builds
@@ -119,6 +120,41 @@ def ship_refusal(label, app, mode, build, only_unasked = False):
         ", because no -c was given" if build.plain_debug else "",
         shown_label(label),
     )
+
+_UNOPTIMIZED_WASM = "--@rules_flutter//flutter:unoptimized_wasm"
+
+def unoptimized_wasm_notice(target):
+    """The notice for a web app whose WASM module `wasm-opt` did not see.
+
+    Args:
+        target: The app's target, as `shown_label` writes it.
+
+    Returns:
+        The text in one line.
+    """
+    return "%s is not for shipping: %s leaves wasm-opt out, so its WASM module is much larger and slower." % (target, _UNOPTIMIZED_WASM)
+
+def print_unoptimized_wasm_notice(ctx):
+    """Prints `unoptimized_wasm_notice` for a web app. Bazel shows it when it analyses the target, so not on every build.
+
+    Args:
+        ctx: The rule's context.
+    """
+
+    # buildifier: disable=print
+    print(unoptimized_wasm_notice(shown_label(ctx.label)))
+
+def unoptimized_wasm_refusal(label, app):
+    """Why a command that ships such an app must not run, for the command to print.
+
+    Args:
+        label: The command's label.
+        app: The app's label.
+
+    Returns:
+        The text.
+    """
+    return "%s Run this without that setting: bazel run -c opt %s" % (unoptimized_wasm_notice(shown_label(app)), shown_label(label))
 
 def plain_iphone_error(target, mode, is_device, build):
     """The analysis error for an iPhone app that is debug without anybody asking, or `None`.
