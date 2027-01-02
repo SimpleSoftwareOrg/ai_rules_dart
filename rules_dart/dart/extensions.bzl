@@ -114,7 +114,8 @@ def _toolchain_extension(module_ctx):
     module_compiler_repositories()
 
     # The same for the reload compiler, behind the `dart_reload_compiler` hub.
-    # A closure is fetched only when `//dart:reload_compiler` is on.
+    # No build fetches a closure while `//dart:reload_compiler` is off (`bazel
+    # fetch --all` and `bazel vendor` fetch every repository).
     reload_compiler_repositories()
 
     # The pinned `chrome-headless-shell` for web tests (see

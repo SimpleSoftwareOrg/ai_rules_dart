@@ -36,7 +36,7 @@ DartSdkInfo = provider(
         "patched_gen_kernel": "File or None: The `gen_kernel` AOT snapshot with comma-splitting disabled, or `None` when the SDK names no `gen_kernel` snapshot. One action per SDK, like `patched_kernel_worker`.",
         "kernel_module_files": "struct or None: The `compile_files` a modular kernel compile and link run from, found once per toolchain: `dartvm`, `dartaotruntime` and `platform_dill` (`vm_platform_strong.dill`). The last two are `None` when the SDK lacks either. Optional: a `DartSdkInfo` without it has the files searched for in `compile_files` instead.",
         "module_compiler": "File or None: the module compiler of this SDK (`//dart/private/tools:module_compiler.dart`), an AOT snapshot built from the SDK tag's own front end and run by this SDK's `dartaotruntime`. `None` when the toolchain names no `module_compiler`: the SDK version has no pinned source closure, and no kernel module can be compiled with it.",
-        "reload_compiler": "File or None: Experimental. The reload compiler of this SDK, an AOT snapshot that this SDK's `dartaotruntime` runs with the arguments of the SDK's `frontend_server`. `None` unless `@rules_dart//dart:reload_compiler` is on, and for an SDK version that has none (see `//dart/private:reload_compiler_versions.bzl`).",
+        "reload_compiler": "File or None: Experimental. The reload compiler of this SDK, an AOT snapshot that this SDK's `dartaotruntime` runs with the arguments of the SDK's `frontend_server`. An edit that it judges wrongly would leave old code running: use the SDK's own compiler when in doubt (#2038). `None` unless `@rules_dart//dart:reload_compiler` is on, and for an SDK version that has none (see `//dart/private:reload_compiler_versions.bzl`).",
         "prebuilt_tools": "dict[str, Target]: A release's prebuilt AOT snapshots of rules_dart's tools, built by this SDK, by tool name (see `//dart/private:prebuilt_tools.bzl`). Empty when the release has none for this SDK's version and host. Optional: a `DartSdkInfo` without it builds every tool from source.",
     },
 )
@@ -495,7 +495,7 @@ dart_toolchain = rule(
             cfg = "exec",
         ),
         "reload_compiler": attr.label(
-            doc = "Experimental. The reload compiler of this SDK. `declare_dart_sdk_toolchains` sets it only when `@rules_dart//dart:reload_compiler` is on, so that no other build fetches its sources.",
+            doc = "Experimental. The reload compiler of this SDK. An edit that it judges wrongly would leave old code running: use the SDK's own compiler when in doubt (#2038). `declare_dart_sdk_toolchains` sets it only when `@rules_dart//dart:reload_compiler` is on, so that no other build fetches its sources.",
             allow_single_file = True,
             cfg = "exec",
         ),
