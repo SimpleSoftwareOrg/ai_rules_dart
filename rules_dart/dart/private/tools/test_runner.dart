@@ -476,10 +476,15 @@ Map<String, String> browserTestEnvironment({
   }
   if (Platform.isLinux) {
     final String repoRoot = chromeFile.parent.parent.path;
+    // The libraries of the browser's own architecture.
+    const arm = 'aarch64-linux-gnu';
+    final libDir = Directory('$repoRoot/sysroot/usr/lib/$arm').existsSync()
+        ? arm
+        : 'x86_64-linux-gnu';
     result['LD_LIBRARY_PATH'] = [
       chromeFile.parent.path,
-      '$repoRoot/sysroot/usr/lib/x86_64-linux-gnu',
-      '$repoRoot/sysroot/lib/x86_64-linux-gnu',
+      '$repoRoot/sysroot/usr/lib/$libDir',
+      '$repoRoot/sysroot/lib/$libDir',
       if ((env['LD_LIBRARY_PATH'] ?? '').isNotEmpty) env['LD_LIBRARY_PATH']!,
     ].join(':');
   }
