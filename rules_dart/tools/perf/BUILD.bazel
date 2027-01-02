@@ -17,6 +17,15 @@ dart_library(
     deps = ["@pub_deps//:yaml"],
 )
 
+# Runs a set of tests under two settings and prints what differs:
+#
+#   bazel run //perf:compare_tests -- --workspace=DIR --a= --b=FLAGS //:parity
+dart_binary(
+    name = "compare_tests",
+    main = "bin/compare_tests.dart",
+    deps = [":perf"],
+)
+
 dart_binary(
     name = "bench",
     main = "bin/bench.dart",
@@ -40,6 +49,7 @@ dart_binary(
         "bazel",
         "bench",
         "check",
+        "compare_tests",
         "daemon",
         "dart_analyze_api_flows",
         "dart_binary_flows",
@@ -60,5 +70,6 @@ dart_binary(
         "stats",
         "structure",
         "table",
+        "web_flows",
     ]
 ]

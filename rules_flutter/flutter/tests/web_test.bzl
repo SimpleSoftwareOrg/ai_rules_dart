@@ -6,6 +6,7 @@ load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo")
 load("//flutter/private:flutter_web_application.bzl", "flutter_web_bundle")
 load(
     "//flutter/private:flutter_web_compile.bzl",
+    "dart2js_from_kernel_resource_set",
     "default_dart2js_optimization_level",
     "default_dart2wasm_optimization_level",
     "flutter_dart2js_action",
@@ -857,6 +858,52 @@ _experiments_test = analysistest.make(
     },
 )
 
+def _js_from_icon_kernel_test_impl(ctx):
+    """On a line whose shaker reads a kernel, dart2js starts from that kernel.
+
+    Its front end runs once, as in `flutter build web`: the kernel carries the
+    options of the dart2js program, and the compile reads no source. On the
+    other line dart2js compiles the sources, and no kernel is made.
+    """
+    env = analysistest.begin(ctx)
+    js = _action(env, "FlutterDart2JS")
+    if js == None:
+        return analysistest.end(env)
+    program = js.argv[-1]
+    sources = [f.path for f in js.inputs.to_list() if "web_fixture" in f.path and f.basename.endswith(".dart")]
+    if flutter_line(ctx).icon_tree_shaker != "const_finder":
+        asserts.true(env, program.endswith(".dart"), "dart2js compiles the sources: %s" % program)
+        asserts.true(env, len(sources) > 0, "the sources are inputs")
+        return analysistest.end(env)
+
+    cfe = _action(env, "FlutterDart2JSCFE")
+    if cfe == None:
+        return analysistest.end(env)
+    kernel = cfe.outputs.to_list()[0]
+    asserts.equals(env, kernel.path + "/app.dill", program)
+    asserts.true(env, kernel in js.inputs.to_list(), "the kernel is an input of the compile")
+    asserts.equals(env, [], sources, "the compile from a kernel declares no source")
+    _assert_argv(env, js, absent_substrings = ["--packages=", "--multi-root="])
+
+    # The flags the front end and the compile have in common say the same.
+    shared = ["-D", "-O", "--minify", "--no-minify", "--native-null-assertions", "--no-native-null-assertions", "--define-file="]
+    flags = [
+        [a for a in action.argv if any([a.startswith(prefix) for prefix in shared])]
+        for action in [cfe, js]
+    ]
+    asserts.true(env, len(flags[0]) > 2, "the front end states its options: %s" % cfe.argv)
+    asserts.equals(env, flags[0], flags[1])
+    return analysistest.end(env)
+
+_js_from_icon_kernel_test = analysistest.make(
+    _js_from_icon_kernel_test_impl,
+    attrs = FLUTTER_LINE_ATTR,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        str(Label("//flutter:profile")): False,
+    },
+)
+
 def _web_conditional_icon_test_impl(ctx):
     """The icon tree shaker sees the program the web compilers build.
 
@@ -1518,6 +1565,7 @@ def _web_optimization_level_defaults_test_impl(ctx):
     asserts.equals(env, ["dart.vm.profile=true"], web_mode_defines("profile"))
     asserts.equals(env, [], web_mode_defines("debug"))
 
+    asserts.equals(env, {"cpu": 1, "memory": 1600}, dart2js_from_kernel_resource_set(2300)("osx", 1))
     return unittest.end(env)
 
 def _web_sdk_repo_rewrite_and_build_test_impl(ctx):
@@ -2010,6 +2058,11 @@ def web_test_suite(name):
         name = name + "_conditional_icon",
         target_under_test = ":_web_cond_fixture",
     )
+    for fixture in ["cond", "js_flags", "dump_info_js"]:
+        _js_from_icon_kernel_test(
+            name = name + "_js_from_icon_kernel_" + fixture,
+            target_under_test = ":_web_%s_fixture" % fixture,
+        )
     _web_no_module_aspect_opt_test(
         name = name + "_no_module_aspect_opt",
         target_under_test = ":_web_cond_fixture",

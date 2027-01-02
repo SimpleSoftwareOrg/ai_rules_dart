@@ -11032,17 +11032,21 @@ void main() => print('$banner ${four()}');
       'bystander': ['reader'],
     };
 
+    /// Whether the modules are for the web.
+    var web = false;
+    setUp(() => web = false);
+
     /// The request for [name] into [out] with [defines], its digests and
     /// its dependencies' digests.
-    List<String> request(String name, String out, List<String> defines) => [
-      ..._digestArgs(
+    List<String> request(String name, String out, List<String> defines) {
+      final List<String> args = _digestArgs(
         name,
         deps: modules[name]!,
         digestDeps: modules[name]!,
         out: out,
-      ),
-      ...defines,
-    ];
+      );
+      return [...web ? _forWeb(args) : args, ...defines];
+    }
 
     /// The shared modules, compiled without the flavour's environment, each
     /// recording what it read.
@@ -11147,6 +11151,25 @@ void main() => print('$banner ${four()}');
         'bystander': 'copied',
       });
       expect(run(['-DAPI=qa']), 'api=qa x=false 4\n');
+    });
+
+    test('does the same for web modules', () {
+      web = true;
+      shared();
+      final String none = _text('shared/user.kmod/0.js');
+      expect(none, contains('api=none x=false'));
+      expect(fixUp(['-DAPI=qa']), {
+        'reader': 'compiled',
+        'user': 'compiled',
+        'bystander': 'copied',
+      });
+      expect(_text('flavour/user.kmod/0.js'), contains('api=qa x=false'));
+      expect(fixUp(['-DAPI=none']), {
+        'reader': 'compiled-same',
+        'user': 'copied',
+        'bystander': 'copied',
+      });
+      expect(_text('flavour/user.kmod/0.js'), none);
     });
 
     test('compiles again a module whose bool.hasEnvironment the flavour '
