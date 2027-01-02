@@ -99,7 +99,8 @@ dart.toolchain(dart_version = "3.14.5")
 # (`dart_chrome_headless_shell_*`, fetched only when a target uses it), the hub
 # naming each pinned SDK version's module compiler
 # sources (`dart_module_compiler`, which `//dart:toolchain.bzl` resolves
-# through this module's own mapping) and the toolchains, the host SDK
+# through this module's own mapping), the same for the reload compiler
+# (`dart_reload_compiler`) and the toolchains, the host SDK
 # repositories for every
 # platform the pub archive scanner supports: the scanner repository compiles
 # its executable from the default toolchain's host SDK, resolved through this
@@ -119,6 +120,7 @@ use_repo(
     "dart_macos-x64",
     "dart_module_compiler",
     "dart_pub_scanner",
+    "dart_reload_compiler",
     "dart_toolchains",
     "dart_windows-x64",
     "dart_yaml2json",

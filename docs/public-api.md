@@ -409,6 +409,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `patched_gen_kernel` (field)
   - `prebuilt_tools` (field)
   - `quiet_vm` (field)
+  - `reload_compiler` (field) **experimental**
   - `runtime_files` (field)
   - `sdk_root` (field)
   - `target_arch` (field)
@@ -423,6 +424,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `dart` (attribute)
   - `module_compiler` (attribute)
   - `prebuilt_tools` (attribute)
+  - `reload_compiler` (attribute) **experimental**
   - `runtime_files` (attribute)
   - `sdk_root` (attribute)
   - `target_arch` (attribute)
@@ -534,6 +536,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:analyzer_split_summaries` (bool_flag) **experimental**
 - `@rules_dart//dart:analyzer_fix_outputs` (bool_flag)
 - `@rules_dart//dart:build_runner_dep_outlines` (bool_flag) **experimental**
+- `@rules_dart//dart:reload_compiler` (bool_flag) **experimental**
 - `@rules_dart//dart:analyzer_summary_tool` (label_flag) **experimental**
 - `@rules_dart//dart:toolchain_type` (toolchain_type)
 - `@rules_dart//dart:exec_tools_toolchain_type` (toolchain_type)

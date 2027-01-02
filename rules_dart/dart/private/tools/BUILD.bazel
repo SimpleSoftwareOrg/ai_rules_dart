@@ -102,6 +102,21 @@ exports_files(
     visibility = ["//dart:__subpackages__"],
 )
 
+# Applies the patches of the reload compiler to the sources of a Dart SDK; run
+# from source by that SDK's VM (see `//dart/private:reload_compiler.bzl`).
+exports_files(
+    ["patch_sources.dart"],
+    visibility = ["//dart:__subpackages__"],
+)
+
+dart_test(
+    name = "patch_sources_test",
+    size = "small",
+    srcs = ["patch_sources.dart"],
+    main = "patch_sources_test.dart",
+    deps = ["@ext_pub_deps//:test"],
+)
+
 # Copies the real VM files into the toolchain's quiet JIT VM directory; run
 # from source by the toolchain's declared action.
 exports_files(
