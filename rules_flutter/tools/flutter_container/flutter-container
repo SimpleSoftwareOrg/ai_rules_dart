@@ -60,7 +60,12 @@ cache=${FLUTTER_CONTAINER_CACHE:-$name}
 
 # What the Mac runs must not be where the container can change it.
 outside() {
-  case "$1/" in "$root"/*) die "$1 is in $root, where the container can change it: move it out" ;; esac
+  local folder=$1
+  while [ "${#folder}" -gt 1 ]; do
+    # Compared as folders, not as names: the disk of a Mac takes "Root" and "root" for one.
+    [ ! "$folder" -ef "$root" ] || die "$1 is in $root, where the container can change it: move it out"
+    folder=$(dirname "$folder")
+  done
 }
 
 # The Mac's Xcode and Android SDK, or nothing: each is needed for its own apps only.
@@ -164,14 +169,8 @@ ENTITLEMENTS='<?xml version="1.0" encoding="UTF-8"?>
 <key>com.apple.security.network.server</key><true/>
 </dict></plist>'
 
-# The first four bytes of a file, which tell what it is.
-magic() {
-  head -c 4 "$1" | od -An -tx1 | tr -d ' \n'
-}
-
 run_macos() {
-  local app=$1 copy=$HOME/Library/Caches/flutter-container/$name file program id mark
-  local -a flags programs=()
+  local app=$1 copy=$HOME/Library/Caches/flutter-container/$name file program id about
   case "$app" in *.app) ;; *) die "no app is built" ;; esac
   # A copy outside the project, so that the container cannot change it once it is signed.
   pkill -f "^$copy/" || true
@@ -180,55 +179,52 @@ run_macos() {
   "$engine" exec -w "$project" "$name" tar -C build/flutter_container -cf - "./$app" </dev/null | tar -xf - -C "$copy"
   [ "$(ls -A "$copy")" = "$app" ] || die "the container sends something else than $app"
   app=$copy/$app
-  [ -d "$app/Contents" ] && [ ! -L "$app" ] && [ ! -L "$app/Contents" ] || die "no app in build/flutter_container"
+  about=$app/Contents/Info.plist
+  [ ! -L "$app" ] && [ ! -L "$app/Contents" ] && [ ! -L "$app/Contents/MacOS" ] && [ -f "$about" ] && [ ! -L "$about" ] || die "no app in build/flutter_container"
+  [ -z "$(find "$app" -type f -links +1)" ] || die "the app has one file under two names"
   while IFS= read -r -d '' file; do
     case "$(readlink "$file")" in /* | *..*) die "a link in the app leads out of it: $file" ;; esac
-  done < <(find "$copy" -type l -print0)
+  done < <(find "$app" -type l -print0)
   # macOS starts what is in there on its own: login items and launch agents.
   [ -z "$(find "$app" -ipath '*/Contents/Library')" ] || die "an app with Contents/Library is not started from here"
+
+  # An app in the sandbox can ask macOS to open any file, and what opens then runs outside of it. So one file in the copy can be
+  # started, the app's own program, and each has the mark of a download, which macOS does not open. It starts the app, whose
+  # own folder has no mark, and the app loads its libraries.
+  find "$app" -type d -exec chmod u+rwx {} \;
+  find "$app" -type f -exec chmod u+rw,a-xs {} +
+  # Some tools also read these for one system only, as in CFBundleExecutable-macos.
+  [ "$(plutil -convert xml1 -o - "$about" | grep -cE '<key>CFBundle(Executable|Identifier)')" = 2 ] || die "a strange Info.plist"
+  program=$(plutil -extract CFBundleExecutable raw "$about")
+  [[ "$program" =~ ^[^./[:cntrl:]][^/[:cntrl:]]*$ ]] || die "a strange program: $program"
+  id=$(plutil -extract CFBundleIdentifier raw "$about")
+  [[ "$id" =~ ^[A-Za-z0-9.-]+$ ]] || die "a strange bundle identifier: $id"
+  # An identifier of its own: macOS gives the files of a sandboxed app to any other with its identifier.
+  id=flutter-container.$id
+  plutil -replace CFBundleIdentifier -string "$id" "$about"
+  plutil -replace CFBundleExecutable -string "$program" "$about"
+  program=$app/Contents/MacOS/$program
+  # A script would not take the sandbox: a program for Apple chips does.
+  [ -f "$program" ] && [ ! -L "$program" ] && [ "$(head -c 4 "$program" | od -An -tx1 | tr -d ' \n')" = cffaedfe ] || die "no program of macOS: $program"
+  chmod u+x "$program"
+
+  # From the inside out, as each signature seals what is below.
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   printf '%s\n' "$ENTITLEMENTS" >"$work/entitlements"
+  while IFS= read -r -d '' file; do
+    case "$file" in *.bundle) [ -f "$file/Contents/Info.plist" ] || continue ;; esac # a plain folder
+    codesign --force --sign - "$file" 2>"$work/said" || die "cannot sign $file: $(cat "$work/said")"
+  done < <(find "$app" -mindepth 1 -depth \( -iname '*.framework' -o -iname '*.dylib' -o -iname '*.bundle' -o -iname '*.appex' -o -iname '*.xpc' -o -iname '*.app' \) ! -type l -print0)
+  codesign --force --sign - --entitlements "$work/entitlements" "$app" 2>"$work/said" || die "cannot sign $app: $(cat "$work/said")"
+  find "$app" -mindepth 1 ! -type l -exec xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");flutter-container;" {} +
 
-  # An app in the sandbox can ask macOS to open any file, and what opens then runs outside of it. So no file in the copy can
-  # be started, and each has the mark of a download, which macOS does not open without asking. What is left are libraries,
-  # and the main program of the app and of each app, extension and service in it, all of which get the sandbox.
-  find "$app" -type d -exec chmod u+rwx {} \;
-  find "$app" -type f -exec chmod u+rw,a-xs {} +
-  mark="0083;$(printf '%x' "$(date +%s)");flutter-container;"
-  find "$app" -type f -exec xattr -w com.apple.quarantine "$mark" {} +
-  while IFS= read -r -d '' file; do
-    [ -f "$file/Contents/Info.plist" ] && [ ! -L "$file/Contents/Info.plist" ] && [ ! -L "$file/Contents/MacOS" ] || die "no macOS app or extension: $file"
-    program=$(plutil -extract CFBundleExecutable raw "$file/Contents/Info.plist")
-    case "$program" in */* | .* | '') die "$file names a strange program: $program" ;; esac
-    program=$file/Contents/MacOS/$program
-    # A script would not take the sandbox: only a program for Apple chips does.
-    [ -f "$program" ] && [ ! -L "$program" ] && [ "$(magic "$program")" = cffaedfe ] || die "no program of macOS: $program"
-    # Identifiers of their own: macOS gives the files of a sandboxed app to any other with its identifier.
-    id=$(plutil -extract CFBundleIdentifier raw "$file/Contents/Info.plist")
-    [[ "$id" =~ ^[A-Za-z0-9.-]+$ ]] || die "a strange bundle identifier: $id"
-    plutil -replace CFBundleIdentifier -string "flutter-container.$id" "$file/Contents/Info.plist"
-    programs+=("$file")
-    chmod u+x "$program"
-    xattr -d com.apple.quarantine "$program"
-  done < <(find "$app" -depth -type d \( -iname '*.app' -o -iname '*.appex' -o -iname '*.xpc' \) -print0)
-  # Libraries: a file with the mark is not loaded. Without the right to run, one cannot be started either.
-  while IFS= read -r -d '' file; do
-    case "$(magic "$file")" in cffaedfe | cafebabe) xattr -d com.apple.quarantine "$file" 2>/dev/null || true ;; esac
-  done < <(find "$app" -type f \( -iname '*.dylib' -o -ipath '*.framework/*' ! -ipath '*/Resources/*' -o -ipath '*.bundle/Contents/MacOS/*' \) -print0)
-
-  # From the inside out, as each signature seals what is below.
-  while IFS= read -r -d '' file; do
-    flags=()
-    case "$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')" in
-      *.app | *.appex | *.xpc) flags=(--entitlements "$work/entitlements") ;;
-      *.bundle) [ -f "$file/Contents/Info.plist" ] || continue ;; # a plain folder
-    esac
-    codesign --force --sign - ${flags[@]+"${flags[@]}"} "$file" 2>"$work/said" || die "cannot sign $file: $(cat "$work/said")"
-  done < <(find "$app" -depth \( -iname '*.framework' -o -iname '*.dylib' -o -iname '*.bundle' -o -iname '*.appex' -o -iname '*.xpc' -o -iname '*.app' \) ! -type l -print0)
+  # What counts is what is there now.
   codesign --verify --deep --strict "$app" || die "the signature of $app is not valid"
-  for file in "${programs[@]}"; do
-    codesign -d --entitlements - --xml "$file" 2>/dev/null | plutil -extract 'com\.apple\.security\.app-sandbox' raw - 2>/dev/null | grep -qx true || die "$file is not in the sandbox"
+  [ "$(find "$app" -type f \( -perm -100 -o -perm -010 -o -perm -001 \))" = "$program" ] || die "the app has another file that can be started"
+  for file in "$app" "$program"; do
+    [ "$(codesign -dv "$file" 2>&1 | grep '^Identifier=')" = "Identifier=$id" ] || die "$file has another identifier than $id"
+    [ "$(codesign -d --entitlements - --xml "$file" 2>/dev/null | plutil -extract 'com\.apple\.security\.app-sandbox' raw - 2>/dev/null)" = true ] || die "$file is not in the sandbox"
   done
   open "$app"
   printf 'flutter-container: started %s in the App Sandbox\n' "${app##*/}"
@@ -239,7 +235,7 @@ run_android() {
   sdk=$(android_sdk)
   adb=$sdk/platform-tools/adb
   [ -x "$adb" ] || adb=$(command -v adb) || die "no adb: install the platform tools of the Android SDK"
-  outside "$(cd "$(dirname "$adb")" && pwd -P)"
+  outside "$(realpath "$adb")"
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   # adb gets copies: a link that the container puts in the way of a file could lead anywhere.
@@ -262,6 +258,7 @@ run_android() {
     avd=$("$sdk/emulator/emulator" -list-avds 2>/dev/null | grep -v '^INFO' | head -n 1) || true
     [ -n "$avd" ] || die "no Android device: start an emulator, or connect a phone with USB debugging"
     printf 'flutter-container: starting the emulator %s\n' "$avd"
+    outside "$(realpath "$sdk/emulator/emulator")"
     nohup "$sdk/emulator/emulator" -avd "$avd" >/dev/null 2>&1 &
     # shellcheck disable=SC2016 # the device's shell expands it
     "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' </dev/null

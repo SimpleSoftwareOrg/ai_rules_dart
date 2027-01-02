@@ -16,11 +16,12 @@ COMMANDS = {
     "plutil": r'''case "$1 $2" in
   *app-sandbox) grep -q app-sandbox && echo true ;;
   "-extract CFBundle"*) sed -n "s/^$2=//p" "$4" ;;
+  "-convert "*) sed -n 's|^\(CF[^=]*\)=.*|<key>\1</key>|p' "$5" ;;
   "-replace "*) sed "s/^$2=.*/$2=$4/" "$5" > "$5.new"; mv "$5.new" "$5" ;;
   *) [ -e "$5" ] || [ -e "$4" ] && echo 27C47 ;;
 esac''',
-    "codesign": r'''case "$*" in *--verify*) ;; *"-d "*) cat "$TEST/entitlements" ;; *) printf '%s\n' "$*" >> "$TEST/signed" ;; esac''',
-    "xattr": 'if [ "$1" = -w ]; then shift 3; printf "+%s\\n" "$@"; else printf -- "-%s\\n" "$3"; fi >> "$TEST/marks"',
+    "codesign": r'''case "$*" in *--verify*) ;; *-dv*) sed -n 's/^CFBundleIdentifier=/Identifier=/p' "${2%/Contents/MacOS/*}/Contents/Info.plist" ;; *"-d "*) cat "$TEST/entitlements" ;; *) printf '%s\n' "$*" >> "$TEST/signed" ;; esac''',
+    "xattr": '[ "$1" = -w ] && shift 3 && printf "%s\\n" "$@" >> "$TEST/marks"',
     "nc": '[ -e "$TEST/adb runs" ]',
     "pkill": "exit 1",
     "open": 'printf "%s\\n" "$*" >> "$TEST/opened"',
@@ -154,19 +155,16 @@ case "$1" in devices) printf 'List\\nemulator-5554\\tdevice\\n' ;; install*) shi
         self.assertTrue(copy.startswith(self.dir + "/home/Library/Caches/flutter-container/"), copy)
         signed = [line.split(" ") for line in self.read("signed").strip().split("\n")]
         self.assertEqual({(os.path.basename(s[-1]), "--entitlements" in s) for s in signed},
-                         {("a.app", True), ("c.framework", False), ("d.XPC", True), ("b.appex", True), ("e.dylib", False)})
+                         {("a.app", True), ("c.framework", False), ("d.XPC", False), ("b.appex", False), ("e.dylib", False)})
         order = [os.path.basename(s[-1]) for s in signed]
         self.assertEqual(order[-1], "a.app")
         self.assertLess(order.index("d.XPC"), order.index("c.framework"))
         self.assertNotIn(self.project, self.read("signed"), "the container can change what is signed")
-        self.assertIn("=flutter-container.com.example.a.b\n", self.read(copy + "/Contents/PlugIns/b.appex/Contents/Info.plist"))
-        # Only what has the sandbox can be started, and the rest is marked as a download, but for libraries.
-        files = [os.path.join(d, f) for d, _, names in os.walk(copy) for f in names]
-        programs = {os.path.relpath(f, copy + "/Contents") for f in files if os.access(f, os.X_OK)}
-        self.assertEqual(programs, {"MacOS/a", "PlugIns/b.appex/Contents/MacOS/a", "Frameworks/c.framework/XPCServices/d.XPC/Contents/MacOS/a"})
-        marks = self.read("marks").strip().split("\n")
-        self.assertEqual({m[1:] for m in marks if m[0] == "+"}, set(files))
-        self.assertEqual({os.path.relpath(m[1:], copy + "/Contents") for m in marks if m[0] == "-"}, programs | {"Frameworks/e.dylib"})
+        self.assertIn("=flutter-container.com.example.a\n", self.read(copy + "/Contents/Info.plist"))
+        # Nothing but the app's own program can be started, and all but the app's own folder is marked as a download.
+        inside = [os.path.join(d, f) for d, folders, names in os.walk(copy) for f in folders + names]
+        self.assertEqual([f for f in inside if os.path.isfile(f) and os.access(f, os.X_OK)], [copy + "/Contents/MacOS/a"])
+        self.assertEqual(set(self.read("marks").strip().split("\n")), set(inside))
 
     def refuse_mac_app(self, refused, change, **about):
         app = os.path.join(self.dir, self.mac_app(**about))
@@ -180,15 +178,21 @@ case "$1" in devices) printf 'List\\nemulator-5554\\tdevice\\n' ;; install*) shi
         self.refuse_mac_app("leads out of it", lambda app: os.symlink("../../../../secret", app + "MacOS/link"))
         self.refuse_mac_app("Contents/Library", lambda app: os.makedirs(app + "library/LaunchAgents"))
         self.refuse_mac_app("Contents/Library", lambda app: os.makedirs(app + "PlugIns/b.appex/Contents/Library"))
-        self.refuse_mac_app("no program of macOS", lambda app: self.write(self.bundle(app + "Resources/f.app", "a.f") + "MacOS/a", "#!/bin/sh\n"))
-        self.refuse_mac_app("no program of macOS", lambda app: self.bundle(app + "Resources/f.app", "a.f", "b"))
-        self.refuse_mac_app("strange program", lambda app: self.bundle(app + "Resources/f.app", "a.f", "../a"))
-        self.refuse_mac_app("no macOS app or extension", lambda app: os.makedirs(app + "Resources/f.app"))
+        self.refuse_mac_app("no program of macOS", lambda app: self.write(app + "MacOS/a", "#!/bin/sh\n"))
+        self.refuse_mac_app("no program of macOS", lambda app: self.bundle(app[:-10], "a.f", "b"))
+        for program in ("../a", ".a", ""):
+            self.refuse_mac_app("strange program", lambda app: self.bundle(app[:-10], "a.f", program))
+        for key in ("CFBundleExecutable-macos", "CFBundleIdentifier-macos"):
+            self.refuse_mac_app("strange Info.plist", lambda app: self.write(
+                app + "Info.plist", "CFBundleIdentifier=a.b\nCFBundleExecutable=a\n%s=c.d\n" % key))
+        self.refuse_mac_app("one file under two names", lambda app: os.link(app + "MacOS/a", app + "Resources/tool"))
         self.refuse_mac_app("is not in the sandbox", lambda app: self.write("entitlements", ""))
 
     def test_the_container_cannot_change_the_mac_s_tools(self):
         sdk = self.sdk()
         self.launch("test", "//...", refused="move it out", ANDROID_HOME=sdk, FLUTTER_CONTAINER_ROOT=self.dir)
+        if os.path.exists(self.dir.upper()):  # the disk does not tell the two apart
+            self.launch("test", "//...", refused="move it out", ANDROID_HOME=sdk.upper(), FLUTTER_CONTAINER_ROOT=self.dir)
         os.rename(self.dir + "/Xcode.app", self.project + "/Xcode.app")
         self.launch("test", "//...", refused="move it out", XCODE_APP=self.project + "/Xcode.app")
         self.assertNotIn("run -d", self.read("calls"))

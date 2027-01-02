@@ -13,7 +13,7 @@ write to them.
 | Builds | debug apps for the simulator (arm64), with plugins, pods, Swift and storyboards | debug apps (arm64) | debug APKs, with plugins in Kotlin, Java, C and C++ (CMake) | `flutter_web_app` |
 | Needs `rules_flutter` | 1.19.0 | 1.19.0 | 1.20.0 | 1.19.0; 1.20.0 for integration tests |
 | `run` starts it | in the simulator | as an app of the Mac, in the App Sandbox | on the device that `adb` sees, else on your first emulator | in the browser, at an address of this Mac |
-| Does not build | apps for a device, release and profile apps | release and profile apps, a certificate's signature | release and profile apps | |
+| Does not build | apps for a device, release and profile apps | release and profile apps, a certificate's signature; extensions build, but `run` does not start them | release and profile apps | |
 
 Also needed: a Mac with an Apple chip, and Docker Desktop, OrbStack or Colima. Tested with Xcode 27.3 and Colima; Docker
 Desktop and OrbStack are not tested yet.
@@ -92,8 +92,8 @@ What it does not do:
 - **A web app runs in your browser,** which confines it as any other, and sends it the cookies that other servers at `127.0.0.1` have set.
 - **A macOS app is a program of your Mac too,** and here macOS confines it. `flutter-container run` copies the app out of the
   project and signs it ad hoc with the App Sandbox: it may use the network, this Mac's own servers included, and
-  files that you pick. Only the programs of the app and of its extensions can be started, each in the sandbox, under identifiers
-  that begin with `flutter-container.`, so it has none of the data of the same app built elsewhere. That is the confinement of an app from the App Store, which is less than a
+  files that you pick. Its identifier begins with `flutter-container.`, so it has none of the data of the same app built
+  elsewhere. Only the app's own program can be started, so its extensions, helper apps and command line tools do not run here. That is the confinement of an app from the App Store, which is less than a
   container: it holds as far as macOS holds it.
   The entitlements of the project are not used, so a feature that needs another one (the camera, say) fails until you build the
   app on the Mac. An app in `build/flutter_container` that you open by hand is not confined.
