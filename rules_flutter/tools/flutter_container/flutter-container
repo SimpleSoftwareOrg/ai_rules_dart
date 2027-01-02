@@ -253,8 +253,15 @@ run_android() {
   done <<<"$2"
   [ "${#files[@]}" -gt 0 ] || die "no APK is built"
   # The server of adb lets any program of this Mac use the phone, and maybe the container too. It goes as it came.
-  if ! nc -z 127.0.0.1 5037 2>/dev/null; then trap 'rm -rf "$work"; "$adb" kill-server' EXIT; fi
-  if [ -z "${ANDROID_SERIAL:-}" ] && ! "$adb" devices | grep -q '[[:space:]]device$'; then
+  if ! nc -z 127.0.0.1 5037 2>/dev/null; then
+    trap 'rm -rf "$work"; "$adb" kill-server' EXIT
+    # A new server takes a moment to find a phone or an emulator.
+    for _ in 1 2 3 4 5; do
+      ! "$adb" devices | grep '[[:space:]]device$' >/dev/null || break
+      sleep 1
+    done
+  fi
+  if [ -z "${ANDROID_SERIAL:-}" ] && ! "$adb" devices | grep '[[:space:]]device$' >/dev/null; then
     avd=$("$sdk/emulator/emulator" -list-avds 2>/dev/null | grep -v '^INFO' | head -n 1) || true
     [ -n "$avd" ] || die "no Android device: start an emulator, or connect a phone with USB debugging"
     printf 'flutter-container: starting the emulator %s\n' "$avd"

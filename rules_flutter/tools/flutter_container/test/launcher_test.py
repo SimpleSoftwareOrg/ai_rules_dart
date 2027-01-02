@@ -100,7 +100,7 @@ class LauncherTest(unittest.TestCase):
         os.makedirs(self.dir + "/sdk/platforms")
         adb = self.write("sdk/platform-tools/adb", '''#!/bin/bash
 printf '%s\\n' "$*" >> "$TEST/adb"
-case "$1" in devices) printf 'List\\nemulator-5554\\tdevice\\n' ;; install*) shift 2; cat "$@" >> "$TEST/installed" ;; esac
+case "$1" in devices) printf 'List\\nemulator-5554\\t'; if [ -e "$TEST/adb runs" ] || [ "$(grep -c devices "$TEST/adb")" -gt 2 ]; then echo device; else echo offline; fi ;; install*) shift 2; cat "$@" >> "$TEST/installed" ;; esac
 ''')
         os.chmod(adb, 0o755)
         return self.dir + "/sdk"
