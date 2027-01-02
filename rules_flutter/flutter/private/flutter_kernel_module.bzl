@@ -9,6 +9,10 @@ Uses a distinct provider (`FlutterKernelModuleInfo`) and directory suffix
 (`.flutter.kmod`) so the aspect can run over `dart_library` targets alongside
 `dart_library`'s own VM `DartKernelInfo` (`<name>.kmod`) without provider or
 output-path collisions.
+
+A debug web application's modules are made by the same code, with the front end's
+target `dartdevc`, the web SDK's outline of the `dart:` libraries and JavaScript
+in place of kernels: `<name>.flutter.web.jsmod` (`flutter_web_module_aspect`).
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
@@ -64,6 +68,7 @@ load(
 load("//flutter/private:constants.bzl", "APP_ENV_KEYS")
 load(
     "//flutter/private:flutter_defines_files.bzl",
+    "WEB_DEBUG_COMPILER_ATTR",
     "defines_transition",
     "effective_flavor",
     "entry_dart_env",
@@ -153,6 +158,17 @@ _DEBUG_MODULES_ATTR = {
         doc = "The private debug_modules setting: false on the edges of an application that compiles no module.",
         default = Label("//flutter/private/settings:debug_modules"),
         providers = [BuildSettingInfo],
+    ),
+}
+
+# Present on the aspect whose modules are a web application's: what they compile against.
+_WEB_MODULES_ATTR = {
+    "_web_debug_compiler": WEB_DEBUG_COMPILER_ATTR,
+    "_web_platform_dill": attr.label(
+        doc = "The outline of the web's `dart:` libraries, `dart:ui` among them.",
+        default = Label("@flutter_web_sdk//:web-sdk/kernel/ddc_outline.dill"),
+        allow_single_file = True,
+        cfg = "exec",
     ),
 }
 _EMBED_SOURCES_ATTR = {
@@ -1183,7 +1199,7 @@ def _with_version_defines(env, version_defines):
     """
     return struct(defines = env.defines, flagfile = env.flagfile, more_flagfiles = [version_defines] if version_defines != None else [])
 
-def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = [], unused_inputs = True, embed_sources = False, env_keys = None, target_label = ""):
+def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = [], unused_inputs = True, embed_sources = False, env_keys = None, target_label = "", target = "flutter"):
     """The `flutter_kernel_module_action` options of a Flutter-target module compile.
 
     Args:
@@ -1199,6 +1215,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         embed_sources: Whether the module compile embeds source text (`--embed-sources`).
         env_keys: Checked environment keys (`--env-key`), or None to skip checking.
         target_label: Label string reported on `--check-env-keys` errors.
+        target: The front end's target: `flutter`, or `dartdevc` for a web module.
 
     Returns:
         The `options` struct for `flutter_kernel_module_action`.
@@ -1209,7 +1226,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         define_files = getattr(env, "more_flagfiles", []),
         exclude_non_sources = True,
         droppable = droppable,
-        target = "flutter",
+        target = target,
         platform_dill = platform_dill,
         libraries_json = None,
         libraries_platform = None,
@@ -1278,7 +1295,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         spec: struct with the target's module inputs: `target_name`,
             `package_name`, `sources` (the target's own `struct(uri, file)`
             sources), `records` (the package records), `dep_outline_closure`,
-            `upstream_excluded`, `frontend_flags` and `dep_library_digests`.
+            `upstream_excluded`, `frontend_flags`, `dep_library_digests` and `world` (`_module_world`).
 
     Returns:
         `(kmod, koutline, excluded, library_digests, part, texts)`. `part` is
@@ -1287,15 +1304,16 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         source text when its kernels hold none and `spec.embed_sources`, else
         None.
     """
-    stem = spec.target_name + ".flutter"
-    kmod = ctx.actions.declare_directory(stem + ".kmod")
+    world = spec.world
+    stem = spec.target_name + world.stem
+    kmod = ctx.actions.declare_directory(stem + world.extension)
     koutline, koutline_raw = _declare_outline(ctx, stem, ctx.label)
     digest_srcs = [s.file for s in spec.sources]
 
     # Locked pub and SDK packages disable LIBRARY_DIGESTS_FEATURE so they skip them.
     library_digests = declare_library_digests(ctx, stem, koutline, digest_srcs) if LIBRARY_DIGESTS_FEATURE not in ctx.disabled_features else None
     env = module_dart_env(ctx)
-    extra_defines = [_REGISTRANT_DEFINE] if spec.package_name == "flutter" else []
+    extra_defines = [_REGISTRANT_DEFINE] if spec.package_name == "flutter" and not world.web else []
     sdk_defines = sdk_dart_defines(flutter_sdk_info)
 
     # An application's module records what it reads of the environment: each flavour copies it, or compiles it again.
@@ -1310,8 +1328,8 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         spec.record_env,
         not _is_manual(ctx),
         tools,
-        getattr(toolchain, "module_pack", None),
-        getattr(toolchain, "module_pack_output", False),
+        getattr(toolchain, "module_pack", None) if not world.web else None,
+        getattr(toolchain, "module_pack_output", False) and not world.web,
         getattr(toolchain, "module_pack_tracks", False),
     )
     text_use = module_text_use(spec.embed_sources, tools)
@@ -1343,7 +1361,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         ),
         options = _flutter_module_options(
             env,
-            flutter_sdk_info.platform_kernel_dill,
+            world.platform_dill,
             True,
             spec.frontend_flags,
             extra_defines,
@@ -1351,6 +1369,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             embed_sources = text_use.embed,
             env_keys = getattr(spec, "env_keys", None),
             target_label = getattr(spec, "target_label", ""),
+            target = world.target,
         ),
     )
     if koutline_raw != None:
@@ -1362,7 +1381,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             # A depset holds the recipe: its values are immutable.
             sources = tuple(spec.sources),
             records = (tuple(spec.records[0]), spec.records[1]),
-            platform_dill = flutter_sdk_info.platform_kernel_dill,
+            world = world,
             frontend_flags = tuple(spec.frontend_flags),
             extra_defines = tuple(extra_defines),
             sdk_defines = tuple(sdk_defines),
@@ -1662,8 +1681,8 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
             `dep_closure`, `dep_outline_closure`, `upstream_excluded`,
             `cross_pkg_srcs`, `owned`, `edges`, `base_dill`, `base_keys`,
             `base_kmods`, `flutter_tracked`, `frontend_flags`,
-            `dep_library_digests` and `recipes` (the dependencies' recipes of
-            an application's module, else None).
+            `dep_library_digests`, `world` (`_module_world`) and `recipes` (the
+            dependencies' recipes of an application's module, else None).
     """
     if not package_name:
         # A merged cycle names no one package: each source is named by the member package whose `lib/` holds it.
@@ -1689,6 +1708,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         record_env = job.recipes != None,
         env_keys = getattr(job, "env_keys", None),
         target_label = getattr(job, "target_label", ""),
+        world = job.world,
     )
     kmod, koutline, excluded, library_digests, part, own_texts = _compile_main_kmod(
         ctx = ctx,
@@ -1697,17 +1717,19 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         spec = spec,
     )
     texts = depset(direct = [own_texts] if own_texts != None else [], transitive = [job.texts])
-    base_dill, base_keys, base_kmods = _link_flutter_test_base(
-        ctx,
-        target_name,
-        package_name,
-        kmod,
-        job.dep_closure,
-        job.base_dill,
-        job.base_keys,
-        job.base_kmods,
-        texts,
-    )
+    base_dill, base_keys, base_kmods = job.base_dill, job.base_keys, job.base_kmods
+    if not job.world.web:
+        base_dill, base_keys, base_kmods = _link_flutter_test_base(
+            ctx,
+            target_name,
+            package_name,
+            kmod,
+            job.dep_closure,
+            base_dill,
+            base_keys,
+            base_kmods,
+            texts,
+        )
     test_snapshot = job.test_snapshot
     if package_name == "flutter_test" and base_dill != None:
         test_snapshot = _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill)
@@ -1775,6 +1797,25 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         ),
     ]
 
+def _module_world(platform_dill, web = False):
+    """What tells a closure's web modules from its kernel modules.
+
+    Args:
+        platform_dill: The platform `.dill` the modules compile against.
+        web: Whether they are a web application's.
+
+    Returns:
+        struct(web, target, platform_dill, stem, extension): `stem` and `extension` follow a target's name in the
+        name of its module.
+    """
+    return struct(
+        web = web,
+        target = "dartdevc" if web else "flutter",
+        platform_dill = platform_dill,
+        stem = ".flutter.web" if web else ".flutter",
+        extension = ".jsmod" if web else ".kmod",
+    )
+
 def _flutter_kernel_module_aspect_impl(target, ctx):
     # The aspect of an application, a tracked `flutter_test` and a Linux integration test (it takes
     # `tracks_modules`) compiles modules where `debug_modules` is on: a profile or release application and
@@ -1784,8 +1825,11 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     tracked = getattr(ctx.attr, "tracks_modules", False)
     if ctx.rule.kind == "flutter_test_deps":
         return [ModuleEdgeInfo(deps = ctx.rule.attr.deps)]
-    embed_sources = app and ctx.attr._embed_sources[BuildSettingInfo].value
+    web = hasattr(ctx.attr, "_web_platform_dill")
+    embed_sources = app and not web and ctx.attr._embed_sources[BuildSettingInfo].value
     if DartInfo not in target or (app and not ctx.attr._debug_modules[BuildSettingInfo].value):
+        return _no_flutter_kernel_module()
+    if web and ctx.attr._web_debug_compiler[BuildSettingInfo].value != "dartdevc":
         return _no_flutter_kernel_module()
 
     # A target that stands for a library (a merged pub cycle's member, a pub `test` package) is that library's
@@ -1801,6 +1845,9 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     tools = flutter_kernel_tools_for(ctx, flutter_sdk_info)
     if tools == None:
         return _no_flutter_kernel_module(no_flutter_module_compiler_error(ctx.label, flutter_sdk_info))
+    if web and not getattr(flutter_toolchain, "dart_module_compiler_web", False):
+        return _no_flutter_kernel_module("%s compiles no web module: the module compiler of the Flutter toolchain has no web target" % ctx.label)
+    world = _module_world(ctx.file._web_platform_dill if web else flutter_sdk_info.platform_kernel_dill, web)
 
     dart_info, package_name, lib_root, own_records, own_srcs, rule_deps = _modular_gate_inputs(ctx, target)
     opaque = _opaque_reason(ctx, dart_info, package_name, lib_root, own_records, own_srcs, rule_deps)
@@ -1867,7 +1914,9 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
         ctx = ctx,
         tools = tools,
         flutter_sdk_info = flutter_sdk_info,
-        target_name = target.label.name + (".app_debug" if app else "") + (".tracked" if tracked else ""),
+        target_name = target.label.name + (
+            ("" if tracked else ".untracked") if web else (".app_debug" if app else "") + (".tracked" if tracked else "")
+        ),
         package_name = package_name,
         job = struct(
             lib_root = lib_root,
@@ -1893,7 +1942,8 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             dep_library_digests = dep_library_digests(dep.dep_kernels),
             closure_root_files = dep.root_anchors,
             recipes = dep.recipes,
-            skip_shared_part = app and not tracked,
+            world = world,
+            skip_shared_part = web or (app and not tracked),
             dep_part = dep_part,
             texts = texts,
             env_keys = None if "*" in getattr(ctx.rule.attr, "env_keys", ["*"]) else tuple(getattr(ctx.rule.attr, "env_keys", ["*"])),
@@ -1958,6 +2008,10 @@ def _module_aspect(extra_attrs):
 flutter_kernel_module_aspect = _module_aspect({})
 flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR)
 
+# A debug web application's modules. They record what they read of the environment and are fixed up for the
+# application, as `flutter_application`'s are.
+flutter_web_module_aspect = _module_aspect(_TRACK_ATTR | _DEBUG_MODULES_ATTR | _WEB_MODULES_ATTR)
+
 def _entry_point_in_lib(sources, packages):
     """An entry module's sources, its entry point named as the front end names it.
 
@@ -1997,7 +2051,8 @@ def _compile_flutter_entry_module(
         native_assets = None,
         version_defines = None,
         closure_root_files = None,
-        env = None):
+        env = None,
+        target = "flutter"):
     """Compiles one Flutter entry module against dependency outlines.
 
     Shared by the built-in test/app compiles below and the public custom-kernel
@@ -2045,6 +2100,7 @@ def _compile_flutter_entry_module(
             frontend_flags,
             native_assets = native_assets,
             sdk_defines = _toolchain_sdk_defines(ctx),
+            target = target,
         ),
     )
     return entry
@@ -2113,7 +2169,7 @@ def _no_shared_source(own_paths, owned):
             return False
     return True
 
-def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None, closure = None):
+def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None, closure = None, way_out = None):
     """The kernel tools a debug Flutter program compiles its entry module with, failing when it cannot.
 
     A debug `flutter_test`, `flutter_application` and `flutter_kernel_target`
@@ -2130,6 +2186,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
       packages: The synthesized `DartPackageInfo` list for the target.
       what: Optional name of the calling function, for a custom rule's message.
       closure: The `flutter_closure_packages` of `deps`, when the caller has it; read here otherwise.
+      way_out: Optional sentence below the reasons: how the target builds without modules.
 
     Returns:
       The kernel tools struct from `flutter_kernel_tools_for`.
@@ -2197,7 +2254,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
     if duplicate != None:
         reasons.append(duplicated_source_message(duplicate, str(ctx.label), main))
     if reasons:
-        fail("%s compiles Flutter kernel modules, and cannot:\n%s" % (who, "\n".join(["  - " + r for r in reasons])))
+        fail("%s compiles Flutter kernel modules, and cannot:\n%s%s" % (who, "\n".join(["  - " + r for r in reasons]), "\n" + way_out if way_out else ""))
     return tools
 
 def compile_flutter_modular_test_kernel(
@@ -2557,7 +2614,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
         struct(kmod, koutline, excluded, marker, library_digests).
     """
     stem = "%s.flavour/%s/%s/%s" % (ctx.label.name, node.label.repo_name or "_main", node.label.package or "_", part.stem)
-    kmod = ctx.actions.declare_directory(stem + ".kmod")
+    kmod = ctx.actions.declare_directory(stem + part.world.extension)
     koutline, koutline_raw = _declare_outline(ctx, stem, node.label)
     marker = ctx.actions.declare_file(stem + ".fixup")
     library_digests = _declare_flavour_library_digests(ctx, stem, koutline, part.shared.library_digests) if part.shared.library_digests != None else None
@@ -2589,7 +2646,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
         ),
         options = _flutter_module_options(
             env,
-            part.platform_dill,
+            part.world.platform_dill,
             True,
             list(part.frontend_flags),
             list(part.extra_defines),
@@ -2598,6 +2655,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
             embed_sources = getattr(part, "embed_sources", False),
             env_keys = getattr(part, "env_keys", None),
             target_label = getattr(part, "target_label", ""),
+            target = part.world.target,
         ),
     )
     if koutline_raw != None:
@@ -2738,6 +2796,72 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
         )
     return [done[i.recipe_id] for i in infos]
 
+def _flavour_dep_kernels(ctx, infos, version_defines):
+    """What an application's entry compiles against and its program holds: the modules fixed up for its flavour."""
+    return [
+        struct(
+            transitive_koutlines = flavour.transitive_koutlines,
+            transitive_kmods = flavour.transitive_kmods,
+            cross_pkg_srcs = info.kernel_info.cross_pkg_srcs,
+            closure_excluded = info.kernel_info.closure_excluded,
+        )
+        for flavour, info in zip(flavour_module_kernels(ctx, infos, version_defines), infos)
+    ]
+
+def compile_flutter_web_modules(ctx, tools, lib_root, packages, bootstrap, generated = [], platform_dill = None, version_defines = None):
+    """Compiles a debug web application's entry module, and fixes the modules of its closure up for it.
+
+    Args:
+      ctx: The rule context. Its `module_deps` carry `flutter_web_module_aspect`.
+      tools: The kernel tools struct returned by `flutter_module_tools`.
+      lib_root: The app package's `lib_root` from `derive_lib_root`.
+      packages: The `DartPackageInfo` records of the program, its own first.
+      bootstrap: The generated `.dart` File with the program's `main`, which starts the engine and the
+        application's own `main`.
+      generated: More generated sources, as `struct(uri, file)`.
+      platform_dill: The outline of the web's `dart:` libraries.
+      version_defines: The application's version defines File (`app_version_outputs`), or None.
+
+    Returns:
+      `struct(modules, entry)`: a postorder depset of the module directories, the entry's last, and the import
+      URI of the library that holds `main`.
+    """
+    main = ctx.file.main
+    sources = entry_sources_from_library(
+        [
+            struct(uri = app_main_location(ctx.attr.package_name, lib_root, f).uri, file = f)
+            for f in [main] + [f for f in ctx.files.srcs if f != main]
+        ],
+        entry_point_library(main, module_deps_of(ctx)),
+    )
+    sources = _entry_point_in_lib(
+        [struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap)] + sources + generated,
+        packages,
+    )
+    dep_kernels = _flavour_dep_kernels(
+        ctx,
+        [dep[FlutterKernelModuleInfo] for dep in module_deps_of(ctx)],
+        version_defines,
+    )
+    world = _module_world(platform_dill, web = True)
+    entry = _compile_flutter_entry_module(
+        ctx,
+        tools,
+        sources,
+        packages,
+        dep_kernels,
+        ctx.label.name + ".flutter_entry.web" + world.extension,
+        platform_dill,
+        [TRACK_WIDGET_CREATION_FLAG] if ctx.attr.tracks_modules else [],
+        version_defines = version_defines,
+        closure_root_files = [],
+        target = world.target,
+    )
+    return struct(
+        modules = depset([entry], transitive = [k.transitive_kmods for k in dep_kernels], order = "postorder"),
+        entry = sources[0].uri,
+    )
+
 def compile_flutter_modular_app_kernel(
         ctx,
         tools,
@@ -2791,19 +2915,8 @@ def compile_flutter_modular_app_kernel(
     sources += [struct(uri = app_scheme_location(f).uri, file = f) for f in (debug.files if debug else [])]
 
     infos = [dep[FlutterKernelModuleInfo] for dep in module_deps_of(ctx) if FlutterKernelModuleInfo in dep]
-    dep_kernels = [info.kernel_info for info in infos]
     entry_root_files = [] if fixes_up_flavour else direct_dep_root_files(infos)
-    if fixes_up_flavour:
-        flavour = flavour_module_kernels(ctx, infos, version_defines)
-        dep_kernels = [
-            struct(
-                transitive_koutlines = f.transitive_koutlines,
-                transitive_kmods = f.transitive_kmods,
-                cross_pkg_srcs = k.cross_pkg_srcs,
-                closure_excluded = k.closure_excluded,
-            )
-            for f, k in zip(flavour, dep_kernels)
-        ]
+    dep_kernels = _flavour_dep_kernels(ctx, infos, version_defines) if fixes_up_flavour else [info.kernel_info for info in infos]
     entry = _compile_flutter_entry_module(
         ctx,
         tools,

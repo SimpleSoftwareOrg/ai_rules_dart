@@ -1738,6 +1738,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `build_name` (attribute)
     - `build_number` (attribute)
     - `compiler` (attribute)
+    - `debug_compiler` (attribute) **experimental**
     - `default_flavor` (attribute)
     - `defines` (attribute)
     - `dump_info` (attribute)
@@ -1773,6 +1774,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `build_name` (attribute)
     - `build_number` (attribute)
     - `compiler` (attribute)
+    - `debug_compiler` (attribute) **experimental**
     - `default_flavor` (attribute)
     - `defines` (attribute)
     - `deps` (attribute)
@@ -1870,6 +1872,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:test_snapshot` (bool_flag)
 - `@rules_flutter//flutter:flutter_test_part` (bool_flag)
 - `@rules_flutter//flutter:test_snapshot_kind` (string_flag)
+- `@rules_flutter//flutter:web_debug_compiler` (string_flag) **experimental**
 - `@rules_flutter//flutter:branch_coverage` (bool_flag)
 - `@rules_flutter//flutter:test_assets` (label_flag)
 - `@rules_flutter//flutter:android_debug_key` (label_flag)

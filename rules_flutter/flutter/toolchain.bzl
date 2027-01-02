@@ -109,6 +109,7 @@ def _flutter_toolchain_impl(ctx):
         dart_module_compiler_closure_defines = getattr(dart_tc, "module_compiler_closure_defines", False) if dart_tc else False,
         dart_module_compiler_prebuilt = getattr(dart_tc, "module_compiler_prebuilt", False) if dart_tc else False,
         dart_module_compiler_texts = getattr(dart_tc, "module_compiler_texts", False) if dart_tc else False,
+        dart_module_compiler_web = bool(getattr(dart_tc, "module_compiler_web_platform", None)) if dart_tc else False,
         module_pack = (ctx.files._module_pack or ctx.files.module_pack or [None])[0],
         module_pack_output = ctx.attr._module_pack_output[BuildSettingInfo].value,
         module_pack_tracks = ctx.attr._module_pack_tracks[BuildSettingInfo].value,
