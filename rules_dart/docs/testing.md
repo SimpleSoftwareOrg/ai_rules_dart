@@ -107,16 +107,16 @@ Set `compiler = "dart2js"` on it, or repair what the message names. A test with 
 The two compilers differ in small ways. A test that passes with dart2js can fail on
 modules when it depends on one of these:
 
-| The test expects | With `dartdevc` | Way out |
-| --- | --- | --- |
-| to catch a `null` that JavaScript throws, or a promise rejected with it | no `catch` gets it: "Unexpected null value" | `compiler = "dart2js"` |
-| the exact text of an error, such as `'$e' == 'Unsupported operation: add'` | another text; a failed assert also names its file and line | expect the type: `throwsUnsupportedError` |
-| a `TypeError` from a dynamic call on `null` | `NoSuchMethodError`, as on the VM | `throwsA(isA<Error>())` |
-| `ConcurrentModificationError` when a list grows while it is iterated | the list grows until JavaScript has no larger one, then another error | `compiler = "dart2js"` |
-| the `runtimeType` or `toString()` of a function, a list, a JavaScript object or a DOM node | another text | test a property |
-| an error from a dynamic read of a JavaScript object's property | the value | use `dart:js_interop` types |
-| `bool.fromEnvironment('dart.tool.dart2js')` to be true | false; `dart.tool.dartdevc` is true | `dart.library.js_interop` |
-| a stack trace of JavaScript frames | Dart files and lines, and more frames | do not compare traces |
+| The test expects                                                                           | With `dartdevc`                                                       | Way out                                   |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- | ----------------------------------------- |
+| to catch a `null` that JavaScript throws, or a promise rejected with it                    | no `catch` gets it: "Unexpected null value"                           | `compiler = "dart2js"`                    |
+| the exact text of an error, such as `'$e' == 'Unsupported operation: add'`                 | another text; a failed assert also names its file and line            | expect the type: `throwsUnsupportedError` |
+| a `TypeError` from a dynamic call on `null`                                                | `NoSuchMethodError`, as on the VM                                     | `throwsA(isA<Error>())`                   |
+| `ConcurrentModificationError` when a list grows while it is iterated                       | the list grows until JavaScript has no larger one, then another error | `compiler = "dart2js"`                    |
+| the `runtimeType` or `toString()` of a function, a list, a JavaScript object or a DOM node | another text                                                          | test a property                           |
+| an error from a dynamic read of a JavaScript object's property                             | the value                                                             | use `dart:js_interop` types               |
+| `bool.fromEnvironment('dart.tool.dart2js')` to be true                                     | false; `dart.tool.dartdevc` is true                                   | `dart.library.js_interop`                 |
+| a stack trace of JavaScript frames                                                         | Dart files and lines, and more frames                                 | do not compare traces                     |
 
 A lazy top-level variable read inside a string interpolation is evaluated in its place, as the
 language says; dart2js can read its neighbours first (`'$order $lazy $order'`).
