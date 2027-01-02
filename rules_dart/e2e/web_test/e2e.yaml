@@ -15,6 +15,10 @@ commands:
         - "Actual: <1>"
       test_xml_contains:
         - expects one to equal two
+  - name: the parity tests pass as compiled by dart2js
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:parity
+    min_tests_executed: 41
   - name: the same suites pass from web modules
     os: [linux, macos]
     run: bazel test --test_output=errors //:async_test //:async_test_on_modules //:conditional_test //:conditional_test_on_modules //:deferred_test //:deferred_test_on_modules //:passing_test_on_modules

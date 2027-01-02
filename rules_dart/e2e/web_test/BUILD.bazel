@@ -3,6 +3,7 @@ load(
     "dart_analysis_config",
     "dart_analysis_options",
     "dart_library",
+    "dart_web_test",
 )
 load("@rules_dart//dart/internal:web_modules.bzl", "web_modules_test")  # buildifier: disable=bzl-visibility
 load("//fixture:stock_module.bzl", "both_ways_test", "stock_module")
@@ -106,4 +107,41 @@ web_modules_test(
     ],
     pubspec = "pubspec.yaml",
     deps = TEST_DEPS,
+)
+
+# What a second web compiler must not change: each test prints what it sees, and
+# `bazel run //perf:compare_tests` (rules_dart/tools) compares two settings.
+[
+    dart_web_test(
+        name = "parity_%s_test" % name,
+        size = "small",
+        srcs = glob(["parity/src/*.dart"]),
+        main = "parity/%s_test.dart" % name,
+        pubspec = "pubspec.yaml",
+        deps = ["@pub_deps//:test"],
+    )
+    for name in [
+        "asserts",
+        "async",
+        "errors",
+        "imports",
+        "interop",
+        "isolates",
+        "numbers",
+        "types",
+    ]
+]
+
+test_suite(
+    name = "parity",
+    tests = [
+        ":parity_asserts_test",
+        ":parity_async_test",
+        ":parity_errors_test",
+        ":parity_imports_test",
+        ":parity_interop_test",
+        ":parity_isolates_test",
+        ":parity_numbers_test",
+        ":parity_types_test",
+    ],
 )
