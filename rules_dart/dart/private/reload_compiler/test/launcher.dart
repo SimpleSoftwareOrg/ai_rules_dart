@@ -21,6 +21,10 @@ class SeriesProgram {
     _platform = path('platform');
   }
 
+  /// The folder `packages` beside the file at a runfiles path.
+  static String folder(String path) =>
+      '${File(Runfiles.create().rlocation(path)).parent.path}/packages';
+
   late final String _runtime;
   late final String _program;
   late final String _platform;

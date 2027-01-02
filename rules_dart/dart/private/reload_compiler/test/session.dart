@@ -216,6 +216,9 @@ class Session {
   /// The errors of the stock compiler after the last step.
   List<String> get errors => _stock.errors;
 
+  /// Why the reload compiler left the last step to the stock way, or null.
+  String? get wide => _reload.wide;
+
   /// Starts both with [files], which have no errors: from nothing, or from a
   /// kernel file of the program.
   static Future<Session> start(

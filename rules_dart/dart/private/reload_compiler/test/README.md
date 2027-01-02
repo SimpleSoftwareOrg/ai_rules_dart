@@ -137,6 +137,60 @@ It does not make: conditional imports, `// @dart=` comments, augmentations, FFI
 classes (there are cases with them), and what else a Flutter app adds: assets and
 plugins. Whole sessions with Flutter are tested with `flutter_dev`.
 
+## Real code
+
+`real` makes its edits in published packages instead of random programs: code
+that people wrote, with its long chains of imports, its generics and the names
+that hundreds of classes share. By hand only; the first run fetches the packages
+of `real_packages.bzl`, each with a fixed version and checksum:
+
+```sh
+bazel run //dart/private/reload_compiler/test:real_3.13 -- --program=state --seed=1 --edits=80
+```
+
+`--program` is one of `builders`, `state`, `data`, `markup`, `assets`, and
+`flutter` with `--flutter=` and a Flutter SDK, whose `platform_strong.dill` has
+to be the last `--platform`. Each is a small app over a few packages
+(`real_app.dart`): eight libraries in a row that use what the packages declare,
+half of it through subclasses, and have what packages seldom do, such as constant
+constructors of extension types.
+
+`real_source.dart` parses every file and finds the places, `real_edits.dart`
+changes one: a declaration more, fewer, twice, with another name, type,
+parameter, default, modifier, annotation or superclass, another import or export,
+or only a comment. It prefers names that many files have. Two or three edits at
+once are about the same names. Each edit is undone, or the next one comes on top
+of it; an edit with errors is cured; and there are hot restarts and rejected edits
+between them. The last line of a run is JSON: for each kind of edit and each
+kind of declaration how many edits, how many with errors, how many left to the
+stock way, and how many libraries each compiler compiled.
+
+`--save=DIRECTORY` keeps every fault with the edits before it, and
+`--again=DIRECTORY --shrink` makes a small program of them. `comparison`, which
+CI runs, checks that every kind of edit still finds a place.
+
+### The history of an app
+
+`replay` shows what the compiler is worth in daily work. It takes the git
+history of a Flutter app, splits each commit into the saves that a person would
+make, and reloads them one after the other, each compared with stock:
+
+```sh
+bazel run //dart/private/reload_compiler/test:run_3.13 -- replay --platform=PLATFORM \
+  --repository=CLONE --config=CHECKOUT/.dart_tool/package_config.json --to=COMMIT --commits=60
+```
+
+The app is cloned, and its packages fetched with `pub get`, by hand. `PLATFORM`
+is the `platform_strong.dill` of a Flutter with the same Dart version. How a
+commit is split is a guess, and the number of saves with errors depends on it, so
+run all of `--order=careful`, `plain` and `commit`. `--daily=100` makes plain
+edits instead: a changed body, text, colour or constant, another widget in
+`build()`, a new field, method or parameter with its use.
+
+Each line of the output is JSON: how many libraries each compiler compiled for
+the save, and why the reload compiler went the stock way. `--alone=stock` and
+`--alone=reload` run one compiler only and say what it cost.
+
 ## The files
 
 - `program.dart`: a program as a value. `generator.dart`, `names.dart`: random
@@ -150,6 +204,10 @@ plugins. Whole sessions with Flutter are tested with `flutter_dev`.
   the test leaves each rule out (`NarrowReload.broken`) and wants to see the
   case differ. `open` marks a fault that is not cured yet: the case is run and
   reported. Once it passes the test fails, until the mark is taken away.
+- `real_series.dart`, `real_app.dart`, `real_source.dart`, `real_edits.dart`,
+  `real_small.dart`, `real_check.dart`: the edits of real packages.
+- `real_replay.dart`, `real_history.dart`, `real_daily.dart`: the history of an
+  app, and plain edits in it.
 - `reload_series.dart`: the program. `launcher.dart`, `run.dart`: what starts it.
 
 A new rule in the compiler (`NarrowReload.rules`) needs a case here that names

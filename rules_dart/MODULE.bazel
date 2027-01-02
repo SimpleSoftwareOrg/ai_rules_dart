@@ -130,6 +130,18 @@ use_repo(
 
 register_toolchains("@dart_toolchains//:all")
 
+# The published packages that the reload compiler is tried on by hand
+# (`//dart/private/reload_compiler/test:real_<line>`); nothing else fetches them.
+real_packages_repo = use_repo_rule(
+    "//dart/private/reload_compiler/test:real_packages.bzl",
+    "real_packages_repo",
+)
+
+real_packages_repo(
+    name = "reload_compiler_real_packages",
+    dev_dependency = True,
+)
+
 # Runs the pubspec reader over fixed documents with the pinned `yaml2json`, for the
 # behaviour tests in `//dart/pub/tests:yaml2json_test.bzl`.
 yaml2json_probe = use_repo_rule("//dart/pub/tests:yaml2json_probe.bzl", "yaml2json_probe")
