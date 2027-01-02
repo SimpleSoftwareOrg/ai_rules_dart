@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -33,7 +34,7 @@ case "$1" in
   exec)
     while [ "$1" != fake ]; do if [ "$1" = -w ]; then cd "$2"; shift; fi; shift; done
     shift
-    if [ "$1" = container ] && [ "$2" = storyboards ]; then cat "$TEST/list"; elif [ "$1" = container ] && [ "$2" = app ]; then cat "$TEST/app"; elif [ "$1" = container ] || [ "$1" = bazel ]; then :; else exec "$@"; fi ;;
+    if [ "$1" = tar ] && [ -e "$TEST/stream" ]; then cat "$TEST/stream"; elif [ "$1" = container ] && [ "$2" = storyboards ]; then cat "$TEST/list"; elif [ "$1" = container ] && [ "$2" = app ]; then cat "$TEST/app"; elif [ "$1" = container ] || [ "$1" = bazel ]; then :; else exec "$@"; fi ;;
   container) exit 1 ;;
   port) echo 127.0.0.1:32768 ;;
 esac''',
@@ -187,6 +188,20 @@ case "$1" in devices) printf 'List\\nemulator-5554\\t'; if [ -e "$TEST/adb runs"
                 app + "Info.plist", "CFBundleIdentifier=a.b\nCFBundleExecutable=a\n%s=c.d\n" % key))
         self.refuse_mac_app("one file under two names", lambda app: os.link(app + "MacOS/a", app + "Resources/tool"))
         self.refuse_mac_app("is not in the sandbox", lambda app: self.write("entitlements", ""))
+
+    def test_a_folder_that_cannot_be_read_hides_nothing(self):
+        app = self.mac_app()
+        os.makedirs(os.path.join(self.dir, app, "PlugIns/b.appex/Contents/Library/LaunchAgents"))
+
+        def unreadable(entry):
+            if entry.name.endswith("b.appex/Contents"):
+                entry.mode = 0o311
+            return entry
+        with tarfile.open(self.dir + "/stream", "w") as tar:
+            tar.add(os.path.join(self.dir, app, ".."), "./a.app", filter=unreadable)
+        for _ in range(2):  # what is left of the first does not stop the second
+            self.launch("run", "//:a", refused="Contents/Library")
+        self.assertFalse(os.path.exists(self.dir + "/opened"))
 
     def test_the_container_cannot_change_the_mac_s_tools(self):
         sdk = self.sdk()

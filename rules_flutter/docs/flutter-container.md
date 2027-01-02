@@ -90,13 +90,13 @@ What it does not do:
   app there that has the same application id and debug key. While `adb` runs on the Mac, programs that reach the Mac's local port 5037
   can use the phone, and some engines let a container reach it. So the launcher stops the server of `adb` if it has started it.
 - **A web app runs in your browser,** which confines it as any other, and sends it the cookies that other servers at `127.0.0.1` have set.
-- **A macOS app is a program of your Mac too,** and here macOS confines it. `flutter-container run` copies the app out of the
-  project and signs it ad hoc with the App Sandbox: it may use the network, this Mac's own servers included, and
-  files that you pick. Its identifier begins with `flutter-container.`, so it has none of the data of the same app built
-  elsewhere. Only the app's own program can be started, so its extensions, helper apps and command line tools do not run here. That is the confinement of an app from the App Store, which is less than a
-  container: it holds as far as macOS holds it.
-  The entitlements of the project are not used, so a feature that needs another one (the camera, say) fails until you build the
-  app on the Mac. An app in `build/flutter_container` that you open by hand is not confined.
+- **A macOS app is a program of your Mac too. Run only one whose code you trust.** `flutter-container run` copies the app out of
+  the project and signs it ad hoc with the App Sandbox, which keeps an app that makes a mistake away from your files. That is no
+  wall against an app that was built to do harm, as the container is: look at the changes first, as for anything of the project
+  that runs on the Mac. The app may use the network, this Mac's own servers included, and files that you pick. Its identifier
+  begins with `flutter-container.`, so it does not share the data of the same app built elsewhere. Its extensions, helper apps
+  and command line tools do not run here. The entitlements of the project are not used, so a feature that needs another one (the
+  camera, say) fails until you build the app on the Mac. An app in `build/flutter_container` that you open by hand has no sandbox.
 - **A tool that starts the launcher must set `PWD`** to its folder, as a shell does. The launcher compares the two to notice a
   folder that was replaced by a link. Start no container in a folder below a project whose container runs.
 

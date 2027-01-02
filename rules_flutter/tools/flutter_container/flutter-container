@@ -159,39 +159,44 @@ run_web() {
 }
 
 # What a macOS app may do that the container has built: the App Sandbox with network access, files that the user picks, and
-# Dart's compiler. Whatever the project asks for, the app cannot read the user's files.
+# Dart's compiler; libraries signed ad hoc need the one on validation. This limits mistakes. It is no wall against hostile code.
 ENTITLEMENTS='<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>com.apple.security.app-sandbox</key><true/>
 <key>com.apple.security.cs.allow-jit</key><true/>
+<key>com.apple.security.cs.disable-library-validation</key><true/>
 <key>com.apple.security.files.user-selected.read-write</key><true/>
 <key>com.apple.security.network.client</key><true/>
 <key>com.apple.security.network.server</key><true/>
 </dict></plist>'
 
 run_macos() {
-  local app=$1 copy=$HOME/Library/Caches/flutter-container/$name file program id about
+  local app=$1 copy=$HOME/Library/Caches/flutter-container/$name file program id about found
   case "$app" in *.app) ;; *) die "no app is built" ;; esac
   # A copy outside the project, so that the container cannot change it once it is signed.
   pkill -f "^$copy/" || true
+  [ ! -d "$copy" ] || find "$copy" -type d -exec chmod u+rwx {} \;
   rm -rf "$copy"
   mkdir -p "$copy"
   "$engine" exec -w "$project" "$name" tar -C build/flutter_container -cf - "./$app" </dev/null | tar -xf - -C "$copy"
+  # First of all, so that no check below misses a folder that it cannot read.
+  find "$copy" -type d -exec chmod u+rwx {} \;
   [ "$(ls -A "$copy")" = "$app" ] || die "the container sends something else than $app"
   app=$copy/$app
   about=$app/Contents/Info.plist
   [ ! -L "$app" ] && [ ! -L "$app/Contents" ] && [ ! -L "$app/Contents/MacOS" ] && [ -f "$about" ] && [ ! -L "$about" ] || die "no app in build/flutter_container"
-  [ -z "$(find "$app" -type f -links +1)" ] || die "the app has one file under two names"
+  found=$(find "$app" -type f -links +1) || die "cannot read all of the app"
+  [ -z "$found" ] || die "the app has one file under two names"
   while IFS= read -r -d '' file; do
     case "$(readlink "$file")" in /* | *..*) die "a link in the app leads out of it: $file" ;; esac
   done < <(find "$app" -type l -print0)
   # macOS starts what is in there on its own: login items and launch agents.
-  [ -z "$(find "$app" -ipath '*/Contents/Library')" ] || die "an app with Contents/Library is not started from here"
+  found=$(find "$app" -ipath '*/Contents/Library') || die "cannot read all of the app"
+  [ -z "$found" ] || die "an app with Contents/Library is not started from here"
 
   # An app in the sandbox can ask macOS to open any file, and what opens then runs outside of it. So one file in the copy can be
   # started, the app's own program, and each has the mark of a download, which macOS does not open. It starts the app, whose
   # own folder has no mark, and the app loads its libraries.
-  find "$app" -type d -exec chmod u+rwx {} \;
   find "$app" -type f -exec chmod u+rw,a-xs {} +
   # Some tools also read these for one system only, as in CFBundleExecutable-macos.
   [ "$(plutil -convert xml1 -o - "$about" | grep -cE '<key>CFBundle(Executable|Identifier)')" = 2 ] || die "a strange Info.plist"
@@ -216,7 +221,7 @@ run_macos() {
     case "$file" in *.bundle) [ -f "$file/Contents/Info.plist" ] || continue ;; esac # a plain folder
     codesign --force --sign - "$file" 2>"$work/said" || die "cannot sign $file: $(cat "$work/said")"
   done < <(find "$app" -mindepth 1 -depth \( -iname '*.framework' -o -iname '*.dylib' -o -iname '*.bundle' -o -iname '*.appex' -o -iname '*.xpc' -o -iname '*.app' \) ! -type l -print0)
-  codesign --force --sign - --entitlements "$work/entitlements" "$app" 2>"$work/said" || die "cannot sign $app: $(cat "$work/said")"
+  codesign --force --sign - --options runtime --entitlements "$work/entitlements" "$app" 2>"$work/said" || die "cannot sign $app: $(cat "$work/said")"
   find "$app" -mindepth 1 ! -type l -exec xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");flutter-container;" {} +
 
   # What counts is what is there now.
@@ -262,10 +267,11 @@ run_android() {
     done
   fi
   if [ -z "${ANDROID_SERIAL:-}" ] && ! "$adb" devices | grep '[[:space:]]device$' >/dev/null; then
+    [ -x "$sdk/emulator/emulator" ] || die "no Android device and no emulator: connect a phone with USB debugging"
+    outside "$(realpath "$sdk/emulator/emulator")"
     avd=$("$sdk/emulator/emulator" -list-avds 2>/dev/null | grep -v '^INFO' | head -n 1) || true
     [ -n "$avd" ] || die "no Android device: start an emulator, or connect a phone with USB debugging"
     printf 'flutter-container: starting the emulator %s\n' "$avd"
-    outside "$(realpath "$sdk/emulator/emulator")"
     nohup "$sdk/emulator/emulator" -avd "$avd" >/dev/null 2>&1 &
     # shellcheck disable=SC2016 # the device's shell expands it
     "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' </dev/null
