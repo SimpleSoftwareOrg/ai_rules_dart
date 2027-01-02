@@ -553,7 +553,12 @@ Future<int> _runUnderRunner({
   final String precompiled;
   final File? combined;
   if (source.webModules) {
-    final String? served = _layOutWebModules(source, workspace.workspace, tmp);
+    final String? served = _layOutWebModules(
+      source,
+      workspace.workspace,
+      tmp,
+      debug: debug,
+    );
     if (served == null) return 1;
     precompiled = served;
     combined = null;
@@ -679,8 +684,9 @@ Future<int> _runUnderRunner({
 String? _layOutWebModules(
   _SuiteSource source,
   String? workspace,
-  Directory tmp,
-) {
+  Directory tmp, {
+  required bool debug,
+}) {
   final r = Runfiles.create();
   final directory = Directory(staging.joinPaths(tmp.path, 'precompiled'));
   try {
@@ -693,6 +699,8 @@ String? _layOutWebModules(
           path.startsWith('../') ? path.substring(3) : '$workspace/$path',
         ),
       ).absolute.path,
+      // A debugger finds the source map of a script by the script's last line.
+      join: !debug,
     );
   } on WebModulePageException catch (e) {
     stderr.writeln('dart_web_test: $e');
