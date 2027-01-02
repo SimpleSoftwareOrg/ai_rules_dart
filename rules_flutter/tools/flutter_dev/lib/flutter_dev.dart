@@ -15,6 +15,7 @@ import 'package:flutter_dev/src/jsonc.dart';
 import 'package:flutter_dev/src/kernel_seed.dart';
 import 'package:flutter_dev/src/options.dart';
 import 'package:flutter_dev/src/project_files.dart';
+import 'package:flutter_dev/src/reload_compiler.dart';
 import 'package:flutter_dev/src/seed.dart';
 import 'package:flutter_dev/src/session.dart';
 import 'package:flutter_dev/src/stock_tool.dart';
@@ -408,6 +409,17 @@ Future<int> _session(
     }
   }
   if (seed != null) args.add('--initialize-from-dill=$seed');
+  final ReloadStarter? starter = options.reloadCompiler == ReloadCompiler.rules
+      ? await _reloadStarter(
+          options,
+          bazel,
+          tool,
+          projectDir,
+          environment,
+          err,
+        )
+      : null;
+  if (starter != null) args.addAll(<String>[starterOption, starter.path]);
   String? pidFile;
   if (!options.machine && restart && !Platform.isWindows) {
     pidFile = _option(commandArgs, '--pid-file');
@@ -455,7 +467,124 @@ Future<int> _session(
           environment: environment,
         ));
   await removeDesktopLaunch(projectDir);
+  if (starter != null && starter.started && code != 0) {
+    err.writeln(
+      'flutter_dev: the session ended with exit code $code. It compiled with the reload compiler '
+      'of the rules: if the stock tool says above that the Dart compiler exited unexpectedly, run '
+      'it again with --bazel-reload-compiler=stock.',
+    );
+  }
   return code;
+}
+
+/// Writes [text] to [file] if the disk takes it.
+void _remember(File file, String text) {
+  try {
+    file.writeAsStringSync(text);
+  } on FileSystemException {
+    // A full disk may be why the build failed; the next session tries again.
+  }
+}
+
+/// The starter of the rules' reload compiler, which Bazel builds here, or null when the session
+/// uses the stock compile server.
+///
+/// It is the default, so a session that cannot have it is as one without it: a line says why only
+/// when the command line asked for it or when something failed.
+Future<ReloadStarter?> _reloadStarter(
+  Options options,
+  Bazel bazel,
+  StockTool tool,
+  String projectDir,
+  Map<String, String> environment,
+  StringSink err,
+) async {
+  final asked = options.givenReloadCompiler != null;
+  final String? dartVersion = stockDartVersion(tool.root);
+  final StockReason? reason;
+  if (sessionReason(options, dartVersion) case final String why) {
+    reason = (why: why, failed: false);
+  } else {
+    final dir = '$projectDir/$toolDir';
+    // What failed would cost every session the same attempt: a compile, or a download that waits for
+    // a host that does not answer.
+    final failure = File('$dir/reload_compiler_failed');
+    final String attempt = jsonEncode(<Object?>[
+      dartVersion,
+      '${File(Platform.resolvedExecutable).lastModifiedSync()}',
+      ...options.bazelArgs,
+    ]);
+    if (!asked &&
+        failure.existsSync() &&
+        failure.readAsStringSync() == attempt) {
+      err.writeln(
+        'flutter_dev: the stock compile server is used: the one of the rules did not build in an '
+        'earlier session. --bazel-reload-compiler=rules builds it again.',
+      );
+      return null;
+    }
+    if (!ReloadStarter.isBuilt(dir, dartVersion!)) {
+      err.writeln(
+        'flutter_dev: the first session with Dart $dartVersion builds the reload compiler of the '
+        'rules: Bazel fetches its sources and compiles them, which takes some minutes. '
+        '--bazel-reload-compiler=stock starts without it.',
+      );
+    }
+    final leftOut = <String, String>{};
+    BuildOutputs? out;
+    try {
+      // A build of its own, after the app's: one that fails costs the session only the compiler.
+      out = await bazel.build(
+        <String>[reloadCompilerTarget],
+        groups: const <String>[],
+        withDefault: true,
+        leftOut: leftOut,
+      );
+      if (leftOut.isNotEmpty) {
+        _remember(failure, attempt);
+      } else if (failure.existsSync()) {
+        failure.deleteSync();
+      }
+    } on BuildFailure catch (e) {
+      if (e.exitCode == 1) _remember(failure, attempt);
+    }
+    if (out == null) {
+      reason = (
+        why: 'the one of the rules did not build, see above',
+        failed: true,
+      );
+    } else if (leftOut.isNotEmpty) {
+      reason = (
+        why:
+            'Bazel could not fetch or analyze the one of the rules: ${leftOut.values.first}',
+        failed: true,
+      );
+    } else {
+      final ReloadCompilerInfo? info = ReloadCompilerInfo.from(out);
+      final ({StockReason? reason, ReloadStarter? starter}) written =
+          await ReloadStarter.write(
+            info: info,
+            flutterRoot: tool.root,
+            toolDir: dir,
+            environment: environment,
+            quiet: !asked,
+          );
+      if (written.starter case final ReloadStarter starter) {
+        err.writeln(
+          'flutter_dev: hot reload compiles with the reload compiler of the rules (${info?.path}).',
+        );
+        return starter;
+      }
+      reason = written.reason;
+    }
+  }
+  if (reason != null && (asked || reason.failed)) {
+    err.writeln(
+      'flutter_dev: the stock compile server is used: ${reason.why}.'
+      '${asked ? '' : ' --bazel-reload-compiler=stock does not try the other one.'}',
+    );
+  }
+  return null;
 }
 
 /// The environment [app] compiled with (`AppDefines.environment`), or null when it cannot be read.

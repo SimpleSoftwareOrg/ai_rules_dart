@@ -1354,9 +1354,12 @@ class AgentE2eReport {
   };
 }
 
-class _RpcError implements Exception {
-  _RpcError(this.message);
+/// What the tool answered to a request that failed.
+class RpcError implements Exception {
+  /// An error that says [message].
+  RpcError(this.message);
 
+  /// The tool's words.
   final String message;
 
   @override
@@ -1364,8 +1367,8 @@ class _RpcError implements Exception {
 }
 
 /// One `--machine` session driving `flutter_dev run --machine`.
-class _AppSession {
-  _AppSession._(
+class AppSession {
+  AppSession._(
     this._process,
     this._err,
     this._rpcTimeout,
@@ -1385,7 +1388,8 @@ class _AppSession {
     unawaited(_process.stdin.done.catchError((Object _) {}));
   }
 
-  static Future<_AppSession> start(
+  /// Starts [command] in [cwd].
+  static Future<AppSession> start(
     List<String> command,
     String cwd, {
     required Map<String, String> environment,
@@ -1399,7 +1403,7 @@ class _AppSession {
       environment: environment,
       includeParentEnvironment: false,
     );
-    return _AppSession._(process, err, rpcTimeout);
+    return AppSession._(process, err, rpcTimeout);
   }
 
   final Process _process;
@@ -1462,7 +1466,7 @@ class _AppSession {
       if (id is int && _pending.containsKey(id) && m['event'] == null) {
         final Completer<Object?> c = _pending.remove(id)!;
         if (m.containsKey('error')) {
-          c.completeError(_RpcError('${m['error']}'));
+          c.completeError(RpcError('${m['error']}'));
         } else {
           c.complete(m['result']);
         }
@@ -1502,7 +1506,7 @@ class _AppSession {
       _started.completeError(StateError('the tool exited before app.started'));
     }
     for (final Completer<Object?> c in _pending.values) {
-      c.completeError(_RpcError('the tool exited'));
+      c.completeError(RpcError('the tool exited'));
     }
     _pending.clear();
   }
@@ -1510,7 +1514,7 @@ class _AppSession {
   /// Sends one `--machine` RPC request and awaits its response.
   Future<Object?> request(String method, Map<String, Object?> params) {
     if (_exited) {
-      return Future<Object?>.error(_RpcError('$method: the tool exited'));
+      return Future<Object?>.error(RpcError('$method: the tool exited'));
     }
     final int id = ++_id;
     final Completer<Object?> c = _pending[id] = Completer<Object?>();
@@ -1522,13 +1526,13 @@ class _AppSession {
       );
     } on Object catch (e) {
       _pending.remove(id);
-      return Future<Object?>.error(_RpcError('$method: tool pipe closed ($e)'));
+      return Future<Object?>.error(RpcError('$method: tool pipe closed ($e)'));
     }
     return c.future.timeout(
       _rpcTimeout,
       onTimeout: () {
         _pending.remove(id);
-        throw _RpcError('$method: no reply in ${_rpcTimeout.inSeconds}s');
+        throw RpcError('$method: no reply in ${_rpcTimeout.inSeconds}s');
       },
     );
   }
@@ -1555,7 +1559,7 @@ class _AppSession {
       report.timings['$phase $name'] = watch.elapsedMilliseconds;
       return (r as Map<Object?, Object?>?)?.cast<String, Object?>() ??
           const <String, Object?>{};
-    } on _RpcError catch (e) {
+    } on RpcError catch (e) {
       return <String, Object?>{'rpcError': e.message};
     }
   }
@@ -1691,14 +1695,14 @@ Future<AgentE2eReport> runAgentE2e(
     workDir = options.cwd;
   }
 
-  _AppSession? app;
+  AppSession? app;
   var checkMacosApps = false;
   var baselineMacosAppPids = const <int>{};
   String? baselineMacosAppError;
   try {
     List<String> launchCommand = options.command;
     if (options.bootIosSimulator) {
-      final String? udid = await _bootIosSimulator(
+      final String? udid = await bootIosSimulatorFor(
         options,
         report: report,
         workDir: workDir,
@@ -1708,7 +1712,7 @@ Future<AgentE2eReport> runAgentE2e(
       if (udid == null) {
         launchCommand = const <String>[];
       } else {
-        launchCommand = _rewriteIosSimulatorDevice(launchCommand, udid);
+        launchCommand = rewriteIosSimulatorDevice(launchCommand, udid);
       }
     }
 
@@ -1721,7 +1725,7 @@ Future<AgentE2eReport> runAgentE2e(
         baselineMacosAppPids = baseline.pids;
         baselineMacosAppError = baseline.error;
       }
-      app = await _AppSession.start(
+      app = await AppSession.start(
         launchCommand,
         workDir,
         environment: env,
@@ -1741,7 +1745,7 @@ Future<AgentE2eReport> runAgentE2e(
       );
 
       // 1. Launch round + baseline UI state.
-      final _AppSession session = app;
+      final AppSession session = app;
       Future<void> checkEnv(String phase) =>
           _verifyEnv(session, report, phase, options.expectEnv, errSink);
       await _runAgentRound(
@@ -1936,7 +1940,8 @@ int? _parseCount(Map<String, Object?> r) {
   return m == null ? null : int.parse(m.group(1)!);
 }
 
-Future<bool> _pollUntil(
+/// Asks [probe] until it says yes, or until [timeout].
+Future<bool> pollUntil(
   Duration timeout,
   Future<bool> Function() probe,
 ) async {
@@ -1951,7 +1956,7 @@ Future<bool> _pollUntil(
 /// Checks what the app, its own library and the library of another package read of the flavor and the
 /// version (the text `env` of `e2e/stock_dev_loop`), when [expected] says what it must be.
 Future<void> _verifyEnv(
-  _AppSession app,
+  AppSession app,
   AgentE2eReport report,
   String phase,
   String? expected,
@@ -1974,7 +1979,7 @@ Future<void> _verifyEnv(
 }
 
 Future<void> _verifyDartReload({
-  required _AppSession app,
+  required AppSession app,
   required AgentE2eReport report,
   required String workDir,
   required int? expectedCount,
@@ -2033,7 +2038,7 @@ Future<void> _verifyDartReload({
   final expectedText = 'count $expectedCount (lib1)';
   final bool uiUpdated =
       expectedCount != null &&
-      await _pollUntil(pollTimeout, () async {
+      await pollUntil(pollTimeout, () async {
         lastRender = await app.ext(
           'renderState',
           const <String, String>{},
@@ -2075,7 +2080,7 @@ Future<void> _verifyDartReload({
     err: err,
   );
 
-  final bool logSeen = await _pollUntil(logTimeout, () async {
+  final bool logSeen = await pollUntil(logTimeout, () async {
     return app.appLogs
         .sublist(logStart)
         .any(
@@ -2094,7 +2099,7 @@ Future<void> _verifyDartReload({
 }
 
 Future<void> _verifyArbReload({
-  required _AppSession app,
+  required AppSession app,
   required AgentE2eReport report,
   required String workDir,
   required int? expectedCount,
@@ -2147,7 +2152,7 @@ Future<void> _verifyArbReload({
   );
 
   var lastWait = const <String, Object?>{};
-  final bool arbVisible = await _pollUntil(pollTimeout, () async {
+  final bool arbVisible = await pollUntil(pollTimeout, () async {
     lastWait = await app.ext(
       'waitFor',
       const <String, String>{'text': 'Counter gen1', 'timeoutMs': '1500'},
@@ -2178,7 +2183,7 @@ Future<void> _verifyArbReload({
     err: err,
   );
 
-  final bool genLogSeen = await _pollUntil(
+  final bool genLogSeen = await pollUntil(
     logTimeout,
     () async {
       return app.appLogs
@@ -2229,7 +2234,7 @@ const Set<String> _comparedPackages = <String>{
 };
 
 Future<void> _verifyBreakpoint({
-  required _AppSession app,
+  required AppSession app,
   required AgentE2eReport report,
   required String phase,
   required String workDir,
@@ -2330,7 +2335,7 @@ Future<void> _verifyBreakpoint({
 }
 
 Future<void> _verifyHotRestart({
-  required _AppSession app,
+  required AppSession app,
   required AgentE2eReport report,
   required Duration pollTimeout,
   required String? screenshot,
@@ -2352,7 +2357,7 @@ Future<void> _verifyHotRestart({
   );
 
   var lastCount = const <String, Object?>{};
-  final bool resetOk = await _pollUntil(pollTimeout, () async {
+  final bool resetOk = await pollUntil(pollTimeout, () async {
     final Map<String, Object?> render = await app.ext(
       'renderState',
       const <String, String>{},
@@ -2400,7 +2405,8 @@ Future<void> _verifyHotRestart({
   );
 }
 
-List<String> _rewriteIosSimulatorDevice(List<String> command, String udid) {
+/// [command] for the simulator [udid] where it names `ios-simulator`.
+List<String> rewriteIosSimulatorDevice(List<String> command, String udid) {
   final rewritten = List<String>.of(command);
   for (var i = 0; i < rewritten.length; i++) {
     final String arg = rewritten[i];
@@ -2503,7 +2509,8 @@ String _resolveDartExecutable(
   return 'dart';
 }
 
-Future<String?> _bootIosSimulator(
+/// Boots the iOS simulator of [options] and returns its id, or null after a failed check in [report].
+Future<String?> bootIosSimulatorFor(
   AgentE2eOptions options, {
   required AgentE2eReport report,
   required String workDir,
@@ -2579,7 +2586,7 @@ Future<String?> _bootIosSimulator(
 }
 
 Future<void> _verifySyntaxErrorAndRepair({
-  required _AppSession app,
+  required AppSession app,
   required AgentE2eReport report,
   required String workDir,
   required Duration pollTimeout,
@@ -2634,7 +2641,7 @@ Future<void> _verifySyntaxErrorAndRepair({
         'fullRestart': false,
         'reason': 'manual',
       });
-    } on _RpcError catch (e) {
+    } on RpcError catch (e) {
       rpcError = e.message;
     }
     report.timings['syntax error (app.restart)'] = watch.elapsedMilliseconds;
@@ -2642,7 +2649,7 @@ Future<void> _verifySyntaxErrorAndRepair({
     final String replyMessage =
         rpcError ?? (reply is Map ? '${reply['message'] ?? ''}' : '');
     if (replyMessage.trim().isEmpty && app.diagnostics.length == diagStart) {
-      await _pollUntil(logTimeout, () async {
+      await pollUntil(logTimeout, () async {
         return app.diagnostics.length > diagStart;
       });
     }
@@ -2695,7 +2702,7 @@ Future<void> _verifySyntaxErrorAndRepair({
       'fullRestart': false,
       'reason': 'manual',
     });
-  } on _RpcError catch (e) {
+  } on RpcError catch (e) {
     recoveryRpcError = e.message;
   }
   report.timings['syntax recovery (app.restart)'] =
@@ -2717,7 +2724,7 @@ Future<void> _verifySyntaxErrorAndRepair({
   var lastCount = const <String, Object?>{};
   final bool recovered =
       expectedCountText != null &&
-      await _pollUntil(pollTimeout, () async {
+      await pollUntil(pollTimeout, () async {
         lastRender = await app.ext(
           'renderState',
           const <String, String>{},
@@ -2747,7 +2754,7 @@ Future<void> _verifySyntaxErrorAndRepair({
 }
 
 Future<void> _runAgentRound(
-  _AppSession app,
+  AppSession app,
   AgentE2eReport report,
   String phase,
   Duration pollTimeout,
@@ -2763,7 +2770,7 @@ Future<void> _runAgentRound(
   // The debug agent answers before the app's main() has made its binding and built a frame.
   var r = const <String, Object?>{};
   final asked = Stopwatch()..start();
-  final bool rendered = await _pollUntil(pollTimeout, () async {
+  final bool rendered = await pollUntil(pollTimeout, () async {
     r = await ext('renderState', const <String, String>{});
     return r['firstFrameBuilt'] == true;
   });
@@ -2900,7 +2907,7 @@ Future<void> _runAgentRound(
         ).writeAsBytesSync(png);
       }
       check('device.takeScreenshot', isPng, '${png.length} bytes');
-    } on _RpcError catch (e) {
+    } on RpcError catch (e) {
       report.unsupported(phase, 'device.takeScreenshot', e.message, err: err);
     }
   }

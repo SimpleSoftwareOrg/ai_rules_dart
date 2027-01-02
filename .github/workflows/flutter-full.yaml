@@ -3478,10 +3478,11 @@ jobs:
           echo "FLUTTER_BIN=$flutter_dir/bin/flutter" >> "$GITHUB_ENV"
       - name: Build flutter_dev and agent_e2e
         run: |
-          bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e
+          bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e //tools/flutter_dev:reload_session
           {
             echo "FLUTTER_DEV=$PWD/bazel-bin/tools/flutter_dev/flutter_dev"
             echo "AGENT_E2E=$PWD/bazel-bin/tools/flutter_dev/agent_e2e"
+            echo "RELOAD_SESSION=$PWD/bazel-bin/tools/flutter_dev/reload_session"
           } >> "$GITHUB_ENV"
           bazel shutdown
       - name: Wait for Android SDK packages
@@ -3516,6 +3517,16 @@ jobs:
             --start-timeout=1200 \
             --rpc-timeout=120 \
             --screenshot="$RUNNER_TEMP/ios-hot-reload.png"
+      - name: The same session with the stock compile server and the reload compiler
+        run: |
+          "$RELOAD_SESSION" \
+            --cwd=e2e/stock_dev_loop \
+            --device=ios-simulator \
+            --target=//:app_ios \
+            --flutter-dev="$FLUTTER_DEV" \
+            --flutter="$FLUTTER_BIN" \
+            --start-timeout=1200 \
+            --rpc-timeout=120
       - uses: actions/upload-artifact@v7
         # Nothing reads this but people; GitHub not answering is no test result.
         continue-on-error: true
@@ -3569,10 +3580,11 @@ jobs:
           echo "FLUTTER_BIN=$flutter_dir/bin/flutter" >> "$GITHUB_ENV"
       - name: Build flutter_dev and agent_e2e
         run: |
-          bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e
+          bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e //tools/flutter_dev:reload_session
           {
             echo "FLUTTER_DEV=$PWD/bazel-bin/tools/flutter_dev/flutter_dev"
             echo "AGENT_E2E=$PWD/bazel-bin/tools/flutter_dev/agent_e2e"
+            echo "RELOAD_SESSION=$PWD/bazel-bin/tools/flutter_dev/reload_session"
           } >> "$GITHUB_ENV"
           bazel shutdown
       - name: Wait for Android SDK packages
@@ -3606,6 +3618,16 @@ jobs:
             --start-timeout=600 \
             --rpc-timeout=120 \
             --screenshot="$RUNNER_TEMP/macos-hot-reload.png"
+      - name: The same session with the stock compile server and the reload compiler
+        run: |
+          "$RELOAD_SESSION" \
+            --cwd=e2e/stock_dev_loop \
+            --device=macos \
+            --target=//:app_macos \
+            --flutter-dev="$FLUTTER_DEV" \
+            --flutter="$FLUTTER_BIN" \
+            --start-timeout=600 \
+            --rpc-timeout=120
       - uses: actions/upload-artifact@v7
         # Nothing reads this but people; GitHub not answering is no test result.
         continue-on-error: true
