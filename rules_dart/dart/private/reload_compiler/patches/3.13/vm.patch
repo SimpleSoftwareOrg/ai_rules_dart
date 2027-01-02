@@ -15,7 +15,7 @@
  const String kDebugProcedureName = ":Eval";
 
  /// Wrapper around [IncrementalKernelGenerator] that keeps track of rejected
-@@ -30,6 +34,13 @@
+@@ -30,6 +34,17 @@
    CompilerOptions _compilerOptions;
    bool initialized = false;
    bool fullComponent = false;
@@ -26,10 +26,14 @@
 +  /// Why the last edit was as wide as with the stock compiler, or null.
 +  String? lastWide;
 +  final HeldMessages<CfeDiagnosticMessage> _messages = new HeldMessages();
++
++  /// Whether [_pendingDeltas] begin with the whole program from a new compiler.
++  /// Nothing of the program before may be mixed with it.
++  bool _startsAnew = false;
    Uri? initializeFromDillUri;
    List<Uri> _latestAcceptedEntryPoints;
    List<Uri> _latestUsedEntryPoints;
-@@ -46,6 +57,9 @@
+@@ -46,6 +61,9 @@
      bool incrementalSerialization = true,
    }) : forExpressionCompilationOnly = false,
         _latestUsedEntryPoints = _latestAcceptedEntryPoints {
@@ -39,7 +43,7 @@
      if (incrementalSerialization) {
        incrementalSerializer = new IncrementalSerializer();
      }
-@@ -83,19 +97,66 @@
+@@ -83,19 +101,73 @@
      try {
        task.start("IncrementalCompiler.compile");
        _latestUsedEntryPoints = entryPoints ?? _latestAcceptedEntryPoints;
@@ -97,6 +101,7 @@
 +      lastWide = '$error';
 +      _messages.drop();
 +      _pendingDeltas.clear();
++      _startsAnew = true;
 +      if (incrementalSerializer != null) {
 +        incrementalSerializer = new IncrementalSerializer();
 +      }
@@ -107,6 +112,12 @@
 +        false,
 +        incrementalSerializer,
 +      );
++      // The edit may be rejected. Then the program before it is back, with
++      // what it was not told.
++      (_generator as fe.IncrementalCompiler).narrow.continueFrom(
++        narrow,
++        anew: true,
++      );
 +      return await _compileRound();
 +    }
 +  }
@@ -114,17 +125,45 @@
    IncrementalCompilerResult _combinePendingDeltas(bool includePlatform) {
      assert(_pendingDeltas.isNotEmpty);
      Procedure? mainMethod;
-@@ -210,6 +271,13 @@
+@@ -151,10 +223,14 @@
+       );
+     }
+     if (_pendingDeltas.isEmpty) return;
++    (_generator as fe.IncrementalCompiler).narrow.accepted();
+     Map<Uri, Library> combined = <Uri, Library>{};
+     Map<Uri, Source> uriToSource = <Uri, Source>{};
+
+-    IncrementalCompilerResult? lastKnownGood = _lastKnownGood;
++    IncrementalCompilerResult? lastKnownGood = _startsAnew
++        ? null
++        : _lastKnownGood;
++    _startsAnew = false;
+     if (lastKnownGood != null) {
+       // TODO(aam): Figure out how to skip no-longer-used libraries from
+       // [_lastKnownGood] libraries.
+@@ -210,7 +286,14 @@
      // Note that if accept was never called [_lastKnownGood] is null (and
      // loading from it below is basically nonsense, it will just start over).
      _lastKnownGood?.component.relink();
-+    // A member that the rejected delta did not have lost its canonical name,
-+    // and only classes marked as dirty get theirs again.
-+    for (Library library in _lastKnownGood?.component.libraries ?? const []) {
-+      for (Class cls in library.classes) {
-+        cls.dirty = true;
-+      }
++    _startsAnew = false;
++    // A name can still be the one of something that only the rejected delta
++    // had, or of nothing if the delta did not have it.
++    if (_lastKnownGood != null) {
++      NarrowReload.nameAgain(_lastKnownGood!.component);
 +    }
 
++    final NarrowReload before = (_generator as fe.IncrementalCompiler).narrow;
      _generator = new IncrementalKernelGenerator.fromComponent(
        _compilerOptions,
+       _latestAcceptedEntryPoints,
+@@ -218,6 +301,10 @@
+       false,
+       incrementalSerializer,
+     );
++    (_generator as fe.IncrementalCompiler).narrow.continueFrom(
++      before,
++      anew: false,
++    );
+     var compilerResult = await _generator.computeDelta(
+       entryPoints: _latestAcceptedEntryPoints,
+     );
