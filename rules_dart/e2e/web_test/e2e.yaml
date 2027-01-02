@@ -64,3 +64,7 @@ commands:
       non_zero: true
       output_contains:
         - package:web_test/dom_helpers.dart is in none of the 2 web modules
+  - name: the parity tests pass as compiled by dart2js
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:parity
+    min_tests_executed: 41
