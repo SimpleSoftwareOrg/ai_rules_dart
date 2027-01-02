@@ -60,5 +60,6 @@ dart_binary(
         "stats",
         "structure",
         "table",
+        "web_flows",
     ]
 ]
