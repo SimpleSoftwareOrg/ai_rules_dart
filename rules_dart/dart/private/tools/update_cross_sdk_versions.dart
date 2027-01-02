@@ -309,7 +309,7 @@ String renderToolVersionEntry(String version, Map<String, String> hashes) {
   return buf.toString();
 }
 
-/// The language versions of the five SDK packages in the first (newest) row of
+/// The language versions of the SDK packages in the first (newest) row of
 /// `MODULE_COMPILER_SOURCES`.
 Map<String, String> parseLanguageVersions(String moduleCompilerBzl) {
   final RegExpMatch? block = RegExp(
@@ -666,8 +666,8 @@ Future<void> main(List<String> args) async {
       stdout.writeln(
         'The language_versions of the new rows are those of '
         '$languageVersionsFrom: they are the `sdk:` lower bounds in '
-        'pkg/{_fe_analyzer_shared,build_integration,front_end,kernel,vm}/'
-        'pubspec.yaml of the tag. If one moved, the module compiler does not '
+        'pkg/{_fe_analyzer_shared,_js_interop_checks,build_integration,'
+        'dev_compiler,front_end,js_shared,kernel,vm}/pubspec.yaml of the tag. If one moved, the module compiler does not '
         'build until the row says so.',
       );
     }

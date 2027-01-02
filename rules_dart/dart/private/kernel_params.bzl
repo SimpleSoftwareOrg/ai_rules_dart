@@ -322,7 +322,8 @@ def library_kernel_options(
         unused_inputs = False,
         non_standalone = False,
         test_vm = False,
-        env_keys = ["*"]):
+        env_keys = ["*"],
+        module_info = None):
     """How `library_kernel_info()` reaches the module's dependencies.
 
     Args:
@@ -342,6 +343,9 @@ def library_kernel_options(
         was removed.
       env_keys: Experimental. Declared `env_keys` of the library (`["*"]` when
         unchecked).
+      module_info: Experimental. The provider that carries the modules of this
+        target, when they are not a dependency's `DartKernelInfo` and `DartKernelCycleInfo`:
+        one with `kernel_info` and `has_cross`, as `DartWebModuleInfo`.
 
     Returns:
       A struct with those fields.
@@ -353,4 +357,5 @@ def library_kernel_options(
         non_standalone = non_standalone,
         test_vm = test_vm,
         env_keys = env_keys,
+        module_info = module_info,
     )

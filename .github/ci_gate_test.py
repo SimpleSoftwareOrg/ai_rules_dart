@@ -10,6 +10,10 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_gate as g  # noqa: E402
 
+# A commit in a linked worktree runs its hooks with GIT_DIR and GIT_INDEX_FILE set, and the tests have repositories of their own.
+for name in [n for n in os.environ if n.startswith("GIT_")]:
+    del os.environ[name]
+
 DART, FLUTTER = g.FILES
 
 

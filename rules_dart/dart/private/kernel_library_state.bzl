@@ -219,7 +219,7 @@ def _lib_own_cycle(own_package_name, deps, non_standalone):
             names.append(rec.package_name)
     return len(names) != len({name: True for name in names})
 
-def _target_has_cross(dep):
+def _target_has_cross(dep, cycle_info = None):
     """Whether a direct dependency's closure holds cross-package sources.
 
     Reads the dependency's `DartKernelCycleInfo` flag instead of flattening
@@ -227,15 +227,18 @@ def _target_has_cross(dep):
 
     Args:
       dep: A direct dependency target.
+      cycle_info: The provider whose `has_cross` tells, `DartKernelCycleInfo`
+        when None.
 
     Returns:
       True when the dependency reports cross-package sources.
     """
-    if DartKernelCycleInfo in dep:
-        return dep[DartKernelCycleInfo].has_cross
+    provider = cycle_info or DartKernelCycleInfo
+    if provider in dep:
+        return dep[provider].has_cross
     return False
 
-def lib_has_cross(own_package_name, deps, non_standalone):
+def lib_has_cross(own_package_name, deps, non_standalone, cycle_info = None):
     """Whether the closure through a library holds cross-package sources.
 
     Either the library opens a split or cycle itself, or a direct dependency
@@ -248,13 +251,15 @@ def lib_has_cross(own_package_name, deps, non_standalone):
       own_package_name: This library's own `package_name` ("" when none).
       deps: The direct dependency targets.
       non_standalone: True when the target carries the `no-dart-analyze` tag.
+      cycle_info: The provider whose `has_cross` tells it of a dependency,
+        `DartKernelCycleInfo` when None.
 
     Returns:
       True when cross-package sources ride this library's closure.
     """
     if _lib_own_cycle(own_package_name, deps, non_standalone):
         return True
-    return any([_target_has_cross(dep) for dep in deps])
+    return any([_target_has_cross(dep, cycle_info) for dep in deps])
 
 def _lib_direct_duplicates(own_records, deps):
     """Whether a package name repeats among the new and direct records.
@@ -460,8 +465,9 @@ def lib_kernel_fast_state(ctx, library, options, deps, dep_kernels):
       The state struct `library_kernel_info` compiles from.
     """
     single = library.own_records[0].package_name if len(library.own_records) == 1 else ""
-    has_cross = lib_has_cross(single, deps, options.non_standalone)
-    has_upstream = any([_target_has_cross(dep) for dep in deps])
+    cycle_info = getattr(options, "module_info", None)
+    has_cross = lib_has_cross(single, deps, options.non_standalone, cycle_info)
+    has_upstream = any([_target_has_cross(dep, cycle_info) for dep in deps])
     graph = _lib_kernel_graph_fast(ctx, deps, dep_kernels, library.own_srcs, has_upstream)
     cross, dep_cross = lib_kernel_plain_srcs(dep_kernels, library.own_srcs, has_cross)
     packages = (

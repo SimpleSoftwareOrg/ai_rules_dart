@@ -27,6 +27,7 @@ import 'worker_test_encode.dart';
 late String _tool;
 late String _dartaotruntime;
 late String _platform;
+late String _webPlatform;
 late String _dart;
 late Directory _ws;
 
@@ -345,6 +346,33 @@ ProcessResult _run(List<String> args, {Map<String, String>? environment}) {
   );
 }
 
+/// The request [args] for the web: JavaScript in place of kernels.
+List<String> _forWeb(List<String> args) => [
+  for (final arg in args)
+    if (arg == 'vm')
+      'dartdevc'
+    else if (arg == _platform)
+      _webPlatform
+    else if (!arg.startsWith('-Ddart.vm.'))
+      arg,
+];
+
+/// What the index of the web module [dir] says of each of its files.
+List<({String path, List<String> libraries, List<String> imports})> _webFiles(
+  String dir,
+) => [
+  for (final Map<String, dynamic> file
+      in ((jsonDecode(_text('$dir/index.json'))
+                  as Map<String, dynamic>)['files']
+              as List)
+          .cast<Map<String, dynamic>>())
+    (
+      path: file['path'] as String,
+      libraries: (file['libraries'] as List).cast<String>(),
+      imports: (file['imports'] as List).cast<String>(),
+    ),
+];
+
 /// The digest of each file below [tops] as Bazel sends it, by its path.
 Map<String, Uint8List> _sent(List<String> tops) => {
   for (final top in tops)
@@ -607,6 +635,43 @@ class _OneTextFile extends KernelLinkCache {
   }
 }
 
+/// Where the source map of [file] of the web module [dir] says each line of it
+/// that holds a `mark<n>` comes from: `mark<n>` by `<source>:<line>`.
+Map<String, String> _marks(String dir, String file) {
+  final map = jsonDecode(_text('$dir/$file.map')) as Map<String, dynamic>;
+  final List<String> sources = (map['sources'] as List).cast<String>();
+  const digits =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  final List<String> lines = _text('$dir/$file').split('\n');
+  final marks = <String, String>{};
+  var source = 0;
+  var line = 0;
+  for (final (int i, String row)
+      in (map['mappings'] as String).split(';').indexed) {
+    String? first;
+    for (final String segment in row.split(',')) {
+      final numbers = <int>[];
+      var value = 0;
+      var shift = 0;
+      for (final String letter in segment.split('')) {
+        final int digit = digits.indexOf(letter);
+        value |= (digit & 31) << shift;
+        shift += 5;
+        if (digit & 32 != 0) continue;
+        numbers.add(value.isOdd ? -(value >> 1) : value >> 1);
+        value = shift = 0;
+      }
+      if (numbers.length < 4) continue;
+      source += numbers[1];
+      line += numbers[2];
+      first ??= '${sources[source]}:${line + 1}';
+    }
+    final String? mark = RegExp(r'mark\d+').firstMatch(lines[i])?[0];
+    if (mark != null && first != null) marks[mark] = first;
+  }
+  return marks;
+}
+
 void main(List<String> args) {
   final runfiles = Runfiles.create();
   final tools = jsonDecode(
@@ -617,6 +682,7 @@ void main(List<String> args) {
   _tool = tool('module_compiler');
   _dartaotruntime = tool('dartaotruntime');
   _platform = tool('platform');
+  _webPlatform = tool('web_platform');
   _dart = tool('dart');
 
   setUp(() {
@@ -6886,6 +6952,222 @@ base class User with Sized {}
     });
   });
 
+  group('a web module', () {
+    /// A package of 70 libraries: two files of JavaScript.
+    void writeWide() {
+      for (var i = 0; i < 70; i++) {
+        final name = 'f${'$i'.padLeft(2, '0')}';
+        _write('wide/lib/$name.dart', '''
+${i == 0 ? '' : "import 'f${'${i - 1}'.padLeft(2, '0')}.dart';\n"}
+mixin Mixed$i {
+  int mixed() => ${i + 1};
+}
+
+class Box$i<T> with Mixed$i {
+  final List<T> _kept = [];
+
+  void _put(T value) {
+    _kept.add(value);
+  }
+
+  void fill(T value) {
+    _put(value);
+  }
+}
+
+String at$i(Object box) {
+  return 'mark$i \${box.hashCode}';
+}
+''');
+      }
+    }
+
+    test('lists its files, and a map beside each leads to the sources', () {
+      writeWide();
+      _write('user/lib/user.dart', '''
+import 'dart:async';
+import 'package:wide/f69.dart';
+
+Future<String> use() async => at69(Box69<int>());
+''');
+      _compile(_forWeb(_moduleArgs('wide')));
+      _compile(_forWeb(_moduleArgs('user', deps: ['wide'])));
+      final List<({String path, List<String> libraries, List<String> imports})>
+      wide = _webFiles('out/wide.kmod');
+      expect(
+        [for (final file in wide) ...file.libraries],
+        [
+          for (var i = 0; i < 70; i++)
+            'package:wide/f${'$i'.padLeft(2, '0')}.dart',
+        ],
+      );
+      expect(wide, hasLength(2));
+      expect(wide.first.imports, isEmpty);
+      expect(wide.last.imports, ['package:wide/f63.dart']);
+      expect(_webFiles('out/user.kmod').single.imports, [
+        'package:wide/f69.dart',
+      ]);
+      expect(_tree('out/wide.kmod').keys.toSet(), {
+        'index.json',
+        for (final file in wide) ...[file.path, '${file.path}.map'],
+      });
+      final marks = <String, String>{};
+      for (final file in wide) {
+        final String text = _text('out/wide.kmod/${file.path}');
+        expect(
+          RegExp(
+            r'^dartDevEmbedder\.defineLibrary\("([^"]+)"',
+            multiLine: true,
+          ).allMatches(text).map((match) => match[1]),
+          file.libraries,
+        );
+        expect(text, isNot(contains(_ws.path)));
+        expect(text, endsWith('//# sourceMappingURL=${file.path}.map\n'));
+        marks.addAll(_marks('out/wide.kmod', file.path));
+      }
+      int lineOf(String path, String text) =>
+          const LineSplitter()
+              .convert(_text(path))
+              .indexWhere((line) => line.contains(text)) +
+          1;
+      expect(marks, {
+        for (var i = 0; i < 70; i++)
+          'mark$i':
+              'package:wide/f${'$i'.padLeft(2, '0')}.dart:'
+              '${lineOf('wide/lib/f${'$i'.padLeft(2, '0')}.dart', 'mark$i')}',
+      });
+    });
+
+    test('has the same bytes from a fresh process, from a worker, and after '
+        'an edit that is taken back; the edit changes one file', () async {
+      writeWide();
+      final _Worker worker = await _Worker.start(
+        flags: ['--worker-timing', '--keep-module-min-sources=1'],
+      );
+      Future<void> warm() async {
+        final ({int exitCode, String output}) result = await worker.request(
+          _forWeb(_moduleArgs('wide', out: 'warm')),
+          inputs: _sent(['wide']),
+        );
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      _compile(_forWeb(_moduleArgs('wide')));
+      await warm();
+      expect(_sameTree('out/wide.kmod', 'warm/wide.kmod'), isTrue);
+      final Map<String, List<int>> before = _tree('out/wide.kmod');
+      for (final edit in ['f03', 'f67']) {
+        final path = 'wide/lib/$edit.dart';
+        final String text = _text(path);
+        _edit(path, 'box.hashCode', 'box.runtimeType');
+        _compile(_forWeb(_moduleArgs('wide', out: 'edited')));
+        await warm();
+        expect(_sameTree('edited/wide.kmod', 'warm/wide.kmod'), isTrue);
+        final Map<String, List<int>> after = _tree('edited/wide.kmod');
+        expect(
+          [
+            for (final String file in after.keys)
+              if (file.endsWith('.js') &&
+                  !_sameBytes(after[file]!, before[file]!))
+                file,
+          ],
+          [if (edit == 'f03') '0.js' else '1.js'],
+        );
+        _write(path, text);
+        await warm();
+        expect(_sameTree('out/wide.kmod', 'warm/wide.kmod'), isTrue);
+      }
+      expect(await worker.close(), 0);
+      expect('state=module-kept'.allMatches(worker.log), hasLength(4));
+      expect(worker.log, contains(' libraries=1/70 '));
+    });
+
+    test(
+      'leaves its outline as it was after an edit of a body, also of a mixin '
+      'and one that a private covariant member is called from among them',
+      () async {
+        writeWide();
+        final _Worker worker = await _Worker.start(
+          flags: ['--keep-module-min-sources=1'],
+        );
+        _compile(_forWeb(_moduleArgs('wide')));
+        var edits = 0;
+        for (final (String from, String to, bool changes) in const [
+          ('int mixed() => 4;', 'int mixed() => 40;', false),
+          // Called on another receiver, the member has to check its argument.
+          (
+            '    _put(value);',
+            '    Box3<Object?> other = this;\n    other._put(value);',
+            false,
+          ),
+          ('    other._put(value);', '    _put(value);', false),
+          ('int mixed() => 40;', 'num mixed() => 40;', true),
+        ]) {
+          _edit('wide/lib/f03.dart', from, to);
+          final cold = 'cold${++edits}';
+          _compile(_forWeb(_moduleArgs('wide', out: cold)));
+          final ({int exitCode, String output}) result = await worker.request(
+            _forWeb(_moduleArgs('wide', out: 'warm')),
+            inputs: _sent(['wide']),
+          );
+          expect(result.exitCode, 0, reason: result.output);
+          for (final tree in ['wide.kmod', 'wide.koutline']) {
+            expect(
+              _sameTree('$cold/$tree', 'warm/$tree'),
+              isTrue,
+              reason: '$to $tree',
+            );
+          }
+          expect(
+            _sameTree('out/wide.koutline', '$cold/wide.koutline'),
+            !changes,
+            reason: to,
+          );
+          expect(_sameTree('out/wide.kmod', '$cold/wide.kmod'), isFalse);
+        }
+        expect(await worker.close(), 0);
+      },
+    );
+
+    test('leaves out a library the web cannot have, and says why', () {
+      _write(
+        'native/lib/native.dart',
+        "import 'dart:ffi';\nint size = sizeOf<Int8>();\n",
+      );
+      _write(
+        'native/lib/user.dart',
+        "import 'native.dart';\nint used = size;\n",
+      );
+      _write('native/lib/fine.dart', 'int fine = 1;\n');
+      _compile(_forWeb(_moduleArgs('native')));
+      expect(_webFiles('out/native.kmod').single.libraries, [
+        'package:native/fine.dart',
+      ]);
+      final String why = _text('out/native.excluded');
+      expect(why, contains('native.dart'));
+      expect(why, contains('dart:ffi'));
+      expect(why, contains('user.dart'));
+      // For the VM it is whole.
+      _compile(_moduleArgs('native', out: 'vm'));
+      expect(_text('vm/native.excluded'), isNot(contains('dart:ffi')));
+    });
+
+    test('takes no native assets', () {
+      _write('native/lib/fine.dart', 'int fine = 1;\n');
+      _write('assets.yaml', '');
+      final ProcessResult result = _run(
+        _forWeb(
+          _moduleArgs(
+            'native',
+            extra: ['--no-drop', '--native-assets', 'assets.yaml'],
+          ),
+        ),
+      );
+      expect(result.exitCode, isNot(0));
+      expect('${result.stderr}', contains('no native assets'));
+    });
+  });
+
   group('a worker that keeps a module once it is edited', () {
     /// [args] with the language version of each package in [versions].
     List<String> versioned(List<String> args, Map<String, String> versions) => [
@@ -7131,8 +7413,16 @@ base class User with Sized {}
       int inputsEvery = 0,
       bool savesLate = false,
       bool tracks = false,
+      bool web = false,
       int libraries = 60,
     }) async {
+      List<String> forTarget(List<String> args) => web ? _forWeb(args) : args;
+      // The library `dart:` names that the target lacks.
+      String source(String text) => !web
+          ? text
+          : text
+                .replaceAll('dart:js_interop', 'dart:ffi')
+                .replaceAll('dart.library.js_interop', 'dart.library.ffi');
       final random = Random(seed);
       var late = 0;
       var inLast = 0;
@@ -7199,10 +7489,12 @@ base class User with Sized {}
               'kdep': series.dependencyVersion,
             };
             for (final MapEntry(key: out, value: also) in turns.entries) {
-              List<String> into(String out) => versioned([
-                ..._digestArgs('kdep', out: out),
-                ...also,
-              ], versions);
+              List<String> into(String out) => forTarget(
+                versioned([
+                  ..._digestArgs('kdep', out: out),
+                  ...also,
+                ], versions),
+              );
               _compile(into('cold'));
               final ({int exitCode, String output}) result = await worker
                   .request(into(out));
@@ -7221,7 +7513,9 @@ base class User with Sized {}
           'kdep': series.dependencyVersion,
           'kedit': series.version,
         };
-        final Map<String, String> files = series.sources();
+        final Map<String, String> files = series.sources().map(
+          (path, text) => MapEntry(path, source(text)),
+        );
         for (final String gone in before.keys) {
           if (!files.containsKey(gone)) File('${_ws.path}/$gone').deleteSync();
         }
@@ -7240,16 +7534,18 @@ base class User with Sized {}
           Map<String, Uint8List> sent() =>
               _sent([...listed, '$turn/kdep.koutline', '$turn/kdep.klib']);
           // With a record the unused inputs are told of more modules.
-          List<String> into(String out) => versioned([
-            for (final String arg in request(
-              out,
-              listed,
-              flag: series.flag,
-              records: inputsEvery > 0,
-            ))
-              arg.replaceFirst(RegExp('^out/'), '$turn/'),
-            ...also,
-          ], versions);
+          List<String> into(String out) => forTarget(
+            versioned([
+              for (final String arg in request(
+                out,
+                listed,
+                flag: series.flag,
+                records: inputsEvery > 0,
+              ))
+                arg.replaceFirst(RegExp('^out/'), '$turn/'),
+              ...also,
+            ], versions),
+          );
           if (savesLate && i > 0) {
             // The worker compiles the step first with some files saved after
             // Bazel looked, which are then put back or stay as they are.
@@ -7446,6 +7742,21 @@ base class User with Sized {}
         () => compareSeries(seed, inGroups: true, shares: false),
       );
     }
+    for (final seed in only > 0 ? [only] : const [1, 4]) {
+      test(
+        'and one for the web, seed $seed',
+        () => compareSeries(seed, web: true, inputsEvery: 3),
+      );
+    }
+    test(
+      'and one for the web that compiles the package in groups each time',
+      () => compareSeries(
+        only > 0 ? only : 1,
+        web: true,
+        inGroups: true,
+        shares: false,
+      ),
+    );
     // Lists a part of a library of its dependency, which a library imports.
     const sharing = 571;
     for (final seed in only > 0 ? [only] : const [sharing]) {
@@ -10565,17 +10876,21 @@ void main() => print('$banner ${four()}');
       'bystander': ['reader'],
     };
 
+    /// Whether the modules are for the web.
+    var web = false;
+    setUp(() => web = false);
+
     /// The request for [name] into [out] with [defines], its digests and
     /// its dependencies' digests.
-    List<String> request(String name, String out, List<String> defines) => [
-      ..._digestArgs(
+    List<String> request(String name, String out, List<String> defines) {
+      final List<String> args = _digestArgs(
         name,
         deps: modules[name]!,
         digestDeps: modules[name]!,
         out: out,
-      ),
-      ...defines,
-    ];
+      );
+      return [...web ? _forWeb(args) : args, ...defines];
+    }
 
     /// The shared modules, compiled without the flavour's environment, each
     /// recording what it read.
@@ -10680,6 +10995,25 @@ void main() => print('$banner ${four()}');
         'bystander': 'copied',
       });
       expect(run(['-DAPI=qa']), 'api=qa x=false 4\n');
+    });
+
+    test('does the same for web modules', () {
+      web = true;
+      shared();
+      final String none = _text('shared/user.kmod/0.js');
+      expect(none, contains('api=none x=false'));
+      expect(fixUp(['-DAPI=qa']), {
+        'reader': 'compiled',
+        'user': 'compiled',
+        'bystander': 'copied',
+      });
+      expect(_text('flavour/user.kmod/0.js'), contains('api=qa x=false'));
+      expect(fixUp(['-DAPI=none']), {
+        'reader': 'compiled-same',
+        'user': 'copied',
+        'bystander': 'copied',
+      });
+      expect(_text('flavour/user.kmod/0.js'), none);
     });
 
     test('compiles again a module whose bool.hasEnvironment the flavour '

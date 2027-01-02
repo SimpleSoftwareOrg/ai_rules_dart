@@ -1,0 +1,10 @@
+load("//dart:defs.bzl", "dart_library")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_library(
+    name = "base",
+    package_name = "web_base",
+    srcs = glob(["lib/*.dart"]),
+    tags = ["manual"],
+)

@@ -13,7 +13,8 @@
 //  * a class that can be mixed in stays whole. The VM target copies a mixin's
 //    members into each application class when it compiles the application, so
 //    a dependant needs the bodies. Such a class is a `mixin`, a `mixin class`,
-//    and any class of a library below language version 3.0.
+//    and any class of a library below language version 3.0. For the web it is
+//    stripped as well: dartdevc copies no mixin.
 //
 // Everything else loses its body or initializer. Nothing here knows the kernel
 // binary format.
@@ -32,7 +33,10 @@ bool canBeMixedIn(Class cls) =>
 /// (see `module_compiler.dart`) writes the outline from them and then
 /// restores them: the next compile reuses each library whose sources did not
 /// change, bodies included.
-void Function() stripToOutline(Library library) {
+///
+/// With [mixins] a class that can be mixed in is stripped too, for a target
+/// that copies none.
+void Function() stripToOutline(Library library, {bool mixins = false}) {
   final undo = <void Function()>[];
   final List<String>? problems = library.problemsAsJson;
   library.problemsAsJson = null;
@@ -57,7 +61,7 @@ void Function() stripToOutline(Library library) {
   }
   library.procedures.forEach(stripProcedure);
   for (final Class cls in library.classes) {
-    if (canBeMixedIn(cls)) continue;
+    if (!mixins && canBeMixedIn(cls)) continue;
     final bool hasConstConstructor = cls.constructors.any((c) => c.isConst);
     for (final Field field in cls.fields) {
       final bool keep =

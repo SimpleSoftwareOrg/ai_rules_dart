@@ -554,8 +554,10 @@ dart_binary(
         "test_runner_coverage_vm.dart",
         "test_runner_group.dart",
         "test_runner_packages.dart",
+        "test_runner_web_modules.dart",
         "test_runner_workspace.dart",
         "vm_options.dart",
+        "web_module_page.dart",
     ],
     code_assets_from_deps = False,
     compile_mode = "exe",
@@ -630,8 +632,10 @@ dart_test(
         "test_runner_coverage_vm.dart",
         "test_runner_group.dart",
         "test_runner_packages.dart",
+        "test_runner_web_modules.dart",
         "test_runner_workspace.dart",
         "vm_options.dart",
+        "web_module_page.dart",
     ],
     args = [
         "$(rlocationpath :test_runner)",
@@ -669,8 +673,10 @@ dart_test(
         "test_runner_coverage_vm.dart",
         "test_runner_group.dart",
         "test_runner_packages.dart",
+        "test_runner_web_modules.dart",
         "test_runner_workspace.dart",
         "vm_options.dart",
+        "web_module_page.dart",
     ],
     main = "test_runner_cleanup_test.dart",
     deps = [
@@ -975,6 +981,7 @@ filegroup(
         "module_prebuilt.dart",
         "module_uri_cache.dart",
         "package_config.dart",
+        "web_module.dart",
     ],
     visibility = ["//visibility:public"],
 )
@@ -1941,6 +1948,32 @@ dart_test(
         ":worker_protocol",
         "//dart/runfiles",
         "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# Writes the script that loads and starts a program of compiled web modules.
+dart_binary(
+    name = "web_module_page_tool",
+    srcs = ["web_module_page.dart"],
+    code_assets_from_deps = False,
+    main = "web_module_page_tool.dart",
+    modular_kernel = False,
+    visibility = ["//dart:__subpackages__"],
+    deps = [":worker_protocol"],
+)
+
+dart_test(
+    name = "web_module_page_test",
+    size = "small",
+    srcs = [
+        "test_runner_web_modules.dart",
+        "web_module_page.dart",
+        "web_module_page_tool.dart",
+    ],
+    main = "web_module_page_test.dart",
+    deps = [
+        ":worker_protocol",
         "@ext_pub_deps//:test",
     ],
 )

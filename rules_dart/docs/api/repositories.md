@@ -56,7 +56,7 @@ table, when there is one, wins over it.
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this repository. |
 | `dart_version` | `STRING` | Yes | — | The Dart SDK version, as its `version` file states it. |
-| `language_versions` | `STRING_DICT` | Yes | — | The language version each of the SDK packages `_fe_analyzer_shared`, `build_integration`, `front_end`, `kernel` and `vm` states in its pubspec. |
+| `language_versions` | `STRING_DICT` | Yes | — | The language version each of the SDK packages `_fe_analyzer_shared`, `build_integration`, `front_end`, `kernel` and `vm` states in its pubspec. One that is missing is read from the pubspec in the archive. |
 | `revision` | `STRING` | Yes | — | The SDK's commit, as its `revision` file states it; its kernels carry the first 10 characters. |
 | `sha256` | `STRING` | Yes | — | The checksum of the SDK's source archive (`url`). |
 | `strip_prefix` | `STRING` | No | `""` | The archive's top directory. Empty: the tag archive's, `sdk-<dart_version>`. |

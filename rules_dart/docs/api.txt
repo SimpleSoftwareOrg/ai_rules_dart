@@ -565,6 +565,7 @@
 @rules_dart//dart:utils.bzl declare_library_digests param srcs mandatory
 @rules_dart//dart:utils.bzl dep_kernels_or_none function
 @rules_dart//dart:utils.bzl dep_kernels_or_none param deps mandatory
+@rules_dart//dart:utils.bzl dep_kernels_or_none param module_info default=None [experimental]
 @rules_dart//dart:utils.bzl dep_library_digests function
 @rules_dart//dart:utils.bzl dep_library_digests param dep_kernels mandatory
 @rules_dart//dart:utils.bzl derive_lib_root function
@@ -710,6 +711,7 @@
 @rules_dart//dart:utils.bzl library_kernel_info param options mandatory
 @rules_dart//dart:utils.bzl library_kernel_options function
 @rules_dart//dart:utils.bzl library_kernel_options param env_keys default=["*"] [experimental]
+@rules_dart//dart:utils.bzl library_kernel_options param module_info default=None [experimental]
 @rules_dart//dart:utils.bzl library_kernel_options param non_standalone default=False
 @rules_dart//dart:utils.bzl library_kernel_options param opaque mandatory
 @rules_dart//dart:utils.bzl library_kernel_options param rule_deps default=None
@@ -748,6 +750,7 @@
 @rules_dart//dart:utils.bzl modular_executable_tools param compile_flags default=[]
 @rules_dart//dart:utils.bzl modular_executable_tools param ctx mandatory
 @rules_dart//dart:utils.bzl modular_executable_tools param kernel_mode mandatory
+@rules_dart//dart:utils.bzl modular_executable_tools param module_info default=None [experimental]
 @rules_dart//dart:utils.bzl modular_executable_tools param own_defines default=[]
 @rules_dart//dart:utils.bzl modular_executable_tools param own_files mandatory
 @rules_dart//dart:utils.bzl modular_executable_tools param own_record mandatory
