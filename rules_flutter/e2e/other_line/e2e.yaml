@@ -27,6 +27,14 @@ commands:
       output_contains:
         - 'Found 0 widgets with text "2"'
         - 'test/failing_test.dart:11:5'
+  - name: failing_test_in_chrome
+    os: [linux, macos]
+    run: bazel test //:failing_web_test --test_output=errors
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Found 0 widgets with text "2"'
+        - 'test/failing_test.dart 11:5'
   - name: compiled_snapshot_coverage
     os: [linux]
     run: bazel coverage //:widget_test --@rules_flutter//flutter:test_snapshot_kind=compiled --nocache_test_results --test_output=all

@@ -686,6 +686,7 @@ bzl_library(
         "//flutter/private:flutter_gen_l10n",
         "//flutter/private:flutter_integration_test",
         "//flutter/private:flutter_web_application",
+        "//flutter/private:flutter_web_test",
         "@bazel_skylib//rules:expand_template",
         "@flutter_projects//:index",
     ],

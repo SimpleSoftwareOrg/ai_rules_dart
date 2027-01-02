@@ -101,7 +101,7 @@ LIBRARY_TAGS_TOOL_ATTR = attr.label(
     cfg = "exec",
 )
 
-def extract_library_tags_action(ctx, main_file, output_name = None):
+def extract_library_tags_action(ctx, main_file, output_name = None, platform = False):
     """Extract the entrypoint's `@Tags` into a JSON file for the test runner.
 
     Only the entrypoint file is read. An imported file's own `@Tags` stays
@@ -115,6 +115,8 @@ def extract_library_tags_action(ctx, main_file, output_name = None):
         main_file: The test entrypoint source `File`.
         output_name: Optional declared filename for the JSON output; defaults
             to `<target>.library_tags.json`.
+        platform: Whether the JSON also holds the file's `@TestOn` and `@Skip`
+            (`"testOn"`, `"skip"`), when it has them.
 
     Returns:
         The `{"tags": [...]}` JSON `File`, to ship in runfiles and name from
@@ -123,7 +125,7 @@ def extract_library_tags_action(ctx, main_file, output_name = None):
     output = ctx.actions.declare_file(output_name or (ctx.label.name + ".library_tags.json"))
     ctx.actions.run(
         executable = ctx.executable._library_tags_tool,
-        arguments = [main_file.path, output.path],
+        arguments = [main_file.path, output.path] + (["--platform"] if platform else []),
         inputs = [main_file],
         outputs = [output],
         mnemonic = "FlutterExtractLibraryTags",

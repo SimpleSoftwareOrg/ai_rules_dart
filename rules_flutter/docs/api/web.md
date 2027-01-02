@@ -45,6 +45,7 @@ pipeline is structurally different from AOT platforms.
 - [`flutter_integration_test`](#flutter_integration_test)
 - [`flutter_web_app`](#flutter_web_app)
 - [`flutter_web_bundle`](#flutter_web_bundle)
+- [`flutter_web_test`](#flutter_web_test)
 
 ## `flutter_integration_test`
 
@@ -190,3 +191,58 @@ Forwards keyword arguments to `flutter_web_bundle`.
 | `tree_shake_icons` | `BOOLEAN` | No | `True` | If True, tree-shake icon fonts to only include used glyphs. Requires all IconData instances to be const. Only applies to release builds. |
 | `use_local_canvaskit` | `BOOLEAN` | No | `False` | If True, load CanvasKit/Skwasm from the app's own server instead of Google's CDN (gstatic.com). Use this for air-gapped deployments or environments that cannot reach external CDNs. The CDN already sends Cross-Origin-Resource-Policy: cross-origin, so COEP does not require this. The canvaskit/ directory is always included in the build output regardless of this setting. Required to serve under a Content Security Policy: the renderer is a script, so `script-src 'self'` blocks it from the CDN and the app never boots. Note the guarantee stops at `script-src` — the framework still fetches fonts from fonts.gstatic.com, so a `default-src 'self'` policy needs that origin allowed (or the fonts bundled) whatever this is set to. |
 | `web_defines` | `STRING_DICT` | No | `{}` | Template variables substituted for `{{NAME}}` placeholders in `web/index.html` and `web/flutter_bootstrap.js`, as `flutter build web --web-define` substitutes them. A placeholder with no value is warned about and left in place, as the Flutter tool does. |
+
+## `flutter_web_test`
+
+*Macro* · **Experimental**
+
+```starlark
+load("@rules_flutter//flutter:web.bzl", "flutter_web_test")
+
+flutter_web_test(name, **kwargs)
+```
+
+Experimental. Runs a Flutter widget test in headless Chrome.
+
+The counterpart of `flutter test --platform chrome`, for a test of code that
+exists only on the web (`dart:js_interop`, `package:web`, `HtmlElementView`).
+Flutter hides and deprecates that flag, so this rule may go away with it. A
+test file costs Chrome about fifteen billion instructions before its first
+widget is built: run every other widget test with `flutter_test`. The first
+build also compiles the framework to web modules.
+
+Tests give the results, skip reasons and failure texts that stock gives. A
+`flutter_test_config.dart` is found as in `flutter_test`, and the file's
+`@TestOn`, `@Skip` and `@Tags` are read; `@Timeout`, `@Retry`, `@OnPlatform`
+and `dart_test.yaml` are not. Not there yet: golden comparisons
+(`matchesGoldenFile` fails the test and says so), coverage, WASM, several
+files in one target. As in stock, the page serves no assets. The modules
+exist in a debug build only, so `-c opt` is refused. Runs on Linux and macOS;
+elsewhere the target is skipped.
+
+A legacy macro over the rule of the same name.
+
+### Parameters
+
+| Parameter | Required | Default | Description |
+| --- | --- | --- | --- |
+| `name` | Yes | — | Name of the test target. |
+| `**kwargs` | No | — | `main` (the test file), `package_name`, `deps` (with the hub's `flutter_test`), `srcs`, `pubspec`, `defines`, `language_version`, `include_tags`, `exclude_tags`, and what every test rule takes. `package_name`, `language_version` and gen-l10n's output come from the project, as in `flutter_test`. |
+
+### Attributes forwarded via `**kwargs`
+
+Forwards keyword arguments to `flutter_web_test`.
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `main` | `LABEL` | Yes | — | The test file. |
+| `package_name` | `STRING` | Yes | — | Dart package name (same value as `pubspec.yaml`'s `name:`). Required: keys the kernel's libraries under stable `package:` URIs (hot-reload parity with the stock tool), anchors codegen sibling co-location, and resolves `package:<self>/...` imports. There is no signal in the Bazel graph that can determine this reliably, so it must be declared explicitly. A target declared beside the library it covers — a `flutter_test` in the same directory as its `flutter_library`, the layout pub uses — *is* that package rather than a consumer of it: give it the library's `package_name` and list the library's sources in `srcs`, instead of depending on the sibling target. Two Dart packages cannot share a directory, so a dependency declaring a different package name at this target's own root is refused. |
+| `defines` | `STRING_LIST` | No | `[]` | Dart environment defines (-D flags). |
+| `deps` | `LABEL_LIST` | No | `[]` | `dart_library` or `flutter_library` dependencies. What the asset bundle holds comes from the app's `pubspec.yaml` and the packages these reach, as `flutter build` bundles it. |
+| `exclude_tags` | `STRING_LIST` | No | `[]` | Skip the tests that match one of these tag selectors, as `flutter_test.exclude_tags`. |
+| `include_tags` | `STRING_LIST` | No | `[]` | Run only the tests that match each of these tag selectors, as `flutter_test.include_tags`. |
+| `language_version` | `STRING` | No | `""` | Dart language version for the app's own package, in `<major>.<minor>` form — the same value pub derives from this package's `environment.sdk` lower bound and writes into `package_config.json` (`sdk: ^3.12.0` → `"3.12"`). Optional, and it lives here for the same reason `package_name` does: it is stated in `pubspec.yaml`, which the analysis phase cannot read. Left unset, the app's entry carries no `languageVersion`, and `package_config.json` reads that as the *current* SDK's — so the build accepts newer syntax than the app's own pubspec permits, and applies newer semantics to code written against an older version. That is a divergence from `flutter build`, not a neutral default. Set it to match your pubspec if the two differ. Same attribute, same meaning, as on `flutter_library` and `flutter_plugin`. |
+| `module_deps` | `LABEL_LIST` | No | `[]` | Set to `deps` by the rule; leave it unset. The edge a debug build with `debug_compiler = "dartdevc"` compiles `deps` into web modules on. |
+| `pubspec` | `LABEL` | No | `None` | The project's `pubspec.yaml`. `flutter_test_config.dart` is looked for from the test's directory up to its directory; by default, up to the Bazel package. |
+| `srcs` | `LABEL_LIST` | No | `[]` | More Dart files of the test, such as its `flutter_test_config.dart`. |
+| `tracks_modules` | `BOOLEAN` | No | `True` | Set to `track_widget_creation` by the rule; leave it unset. The parameter of the module aspect. |

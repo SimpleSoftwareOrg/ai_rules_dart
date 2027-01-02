@@ -19,7 +19,7 @@ bazel test //... --test_output=errors
 | `--coverage` | `bazel coverage --combined_report=lcov`; line coverage is collected. Function and branch coverage are not yet supported ([#582](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/582)). |
 | `--concurrency` | `--local_test_jobs=N` caps how many test targets run at once. One Bazel test target is one suite, so split tests across targets to run them concurrently; there is no within-suite concurrency flag. |
 | `--start-paused` | Not yet ([#587](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/587)); **not tested**. |
-| `--platform chrome` | `flutter_integration_test(platform = "web")`, which runs an app and its widget test in hermetic headless Chrome. Stock upstream calls `--platform chrome` hidden and deprecated; pure-Dart `package:test` browser suites use `dart_web_test` from `rules_dart`. |
+| `--platform chrome` | `flutter_web_test`, experimental: [Widget tests in Chrome](#widget-tests-in-chrome). `flutter_integration_test(platform = "web")` runs a whole app, and pure-Dart `package:test` browser suites use `dart_web_test` from `rules_dart`. |
 
 ## Filtering and tags
 
@@ -273,7 +273,41 @@ bazel test //:web_widget_test --test_output=errors
 
 The rule compiles the app and the in-app `WidgetTester` suite for the web, serves the bundle from `127.0.0.1` on an ephemeral port, launches the hermetic pinned `chrome-headless-shell` binary (`linux64` or `linux-arm64` on Linux, `mac-arm64` or `mac-x64` on macOS), and drives the suite over a WebSocket. It fails on an assertion failure, uncaught error, browser crash, or timeout. No display or Chrome installation is needed. It runs on Linux and macOS; other platforms skip it in `bazel test //...`.
 
-This is not a drop-in replacement for upstream `flutter test --platform chrome`, which upstream hides and marks deprecated; it runs an integration test in a real web app rather than a widget unit test in a headless browser.
+### Widget tests in Chrome
+
+`flutter_web_test` runs one widget test file in the same headless Chrome, as `flutter test --platform chrome` does. It is for code that exists only on the web: `dart:js_interop`, `package:web`, `HtmlElementView`.
+
+```starlark
+load("@rules_flutter//flutter:web.bzl", "flutter_web_test")
+
+flutter_web_test(
+    name = "web_widget_test",
+    main = "test/web_widget_test.dart",
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+```
+
+Keep every other widget test in a `flutter_test`, on the Dart VM:
+
+- The rule is **experimental**. Flutter hides `--platform chrome` from its help and marks it deprecated, so the rule may go away in a minor release.
+- One test file costs Chrome about 15 billion instructions before its first widget is built, because the page loads the whole framework.
+- The first build compiles the framework to web modules; later builds compile only what changed.
+
+Results, skip reasons and failure texts are those of stock Flutter, and a failure names the Dart file and line. What the browser logs as an error is in the test's log too: the framework writes there what it catches, such as an overflow. `@TestOn`, `@Skip` and `@Tags` of the file and `flutter_test_config.dart` are read. A file that `@TestOn` keeps out of Chrome fails its target, so that no target passes without running anything.
+
+What it does not do:
+
+- `matchesGoldenFile` fails the test with that reason. Compare golden files in a `flutter_test`.
+- The page has no assets, and `rootBundle.load` never answers, both as in stock.
+- A test that never answers ends with the time limit of the Bazel target, not after stock's 30 seconds. The message names the file.
+- No coverage, no WebAssembly and no release mode: `-c opt` is refused.
+- `@Timeout`, `@Retry` and `@OnPlatform` of the file and `dart_test.yaml` are not read.
+
+It runs on Linux and macOS; other platforms skip it.
 
 ## Native tests (JUnit, XCTest)
 

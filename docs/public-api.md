@@ -1805,6 +1805,18 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `tree_shake_icons` (attribute)
     - `use_local_canvaskit` (attribute)
     - `web_defines` (attribute)
+- `flutter_web_test` (macro or function) **experimental**
+  - `name` (parameter)
+  - `**kwargs`: the other attributes of rule `flutter_web_test`
+    - `defines` (attribute)
+    - `deps` (attribute)
+    - `exclude_tags` (attribute)
+    - `include_tags` (attribute)
+    - `language_version` (attribute)
+    - `main` (attribute)
+    - `package_name` (attribute)
+    - `pubspec` (attribute)
+    - `srcs` (attribute)
 
 ### `@rules_flutter//flutter:windows.bzl`
 

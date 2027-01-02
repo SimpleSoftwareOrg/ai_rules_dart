@@ -816,6 +816,130 @@ void main() {
     );
   });
 
+  group('a flutter_web_test', () {
+    late Directory dir;
+    late File xml;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('web_widget_test_');
+      xml = File('${dir.path}/test.xml');
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    /// Runs a suite of the one test `it`; [onRun] answers for the page.
+    Future<int> run(
+      void Function(WebSocket page, int channel) onRun, {
+      bool skip = false,
+    }) async {
+      WebSocket? page;
+      final closed = Completer<int>();
+      final launcher = _FakePlatformLauncher(
+        onStart: (binding) async {
+          page = await WebSocket.connect(binding.url);
+          void send(Object message) => page!.add(json.encode(message));
+          page!.listen((raw) {
+            final Object? message = (json.decode(raw as String) as List).last;
+            if (message case {'type': 'initial'}) {
+              send([
+                0,
+                {
+                  'type': 'success',
+                  'root': {
+                    'type': 'group',
+                    'entries': [
+                      {
+                        'type': 'test',
+                        'name': 'it',
+                        'channel': 2,
+                        'metadata': {'skip': skip, 'skipReason': 'why'},
+                      },
+                    ],
+                  },
+                },
+              ]);
+            } else if (message case {
+              'command': 'run',
+              'channel': final int id,
+            }) {
+              onRun(page!, id + 1);
+            }
+          }, onDone: () => closed.complete(0));
+          return _HeldProcess(closed.future);
+        },
+      );
+      try {
+        return await runner.runIntegrationSuite(
+          runner.IntegrationSuiteRun(
+            launcher: launcher,
+            testPath: 'test/a_test.dart',
+            selection: TestSelection(),
+            xmlOutput: xml.path,
+            bazelTestTimeout: '60',
+            runnerName: 'flutter_web_test',
+          ),
+        );
+      } finally {
+        await page?.close();
+      }
+    }
+
+    test('passes when each of its tests is skipped', () async {
+      expect(await run((_, _) => fail('ran'), skip: true), 0);
+      expect(xml.readAsStringSync(), contains('<skipped'));
+    });
+
+    test('puts what the browser logs as an error beside the test', () async {
+      final int code = await run((page, channel) {
+        page.add(json.encode({'type': 'consoleError', 'message': 'overflow'}));
+        page.add(
+          json.encode([
+            channel,
+            {
+              'type': 'error',
+              'error': {'message': 'no'},
+            },
+          ]),
+        );
+        page.add(
+          json.encode([
+            channel,
+            {'type': 'complete'},
+          ]),
+        );
+      });
+      expect(code, 1);
+      expect(
+        xml.readAsStringSync(),
+        contains('[browser console] overflow'),
+      );
+    });
+
+    test('names the file of a test that never answers', () async {
+      // The clock of the limit is the test's: it runs out once the page has
+      // the test.
+      final limits = <void Function()>[];
+      final int code = await runZoned(
+        () => run((_, _) => limits.last()),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            if (duration < const Duration(seconds: 20)) {
+              return parent.createTimer(zone, duration, callback);
+            }
+            limits.add(callback);
+            final Timer timer = parent.createTimer(zone, duration, () {});
+            addTearDown(timer.cancel);
+            return timer;
+          },
+        ),
+      );
+      expect(code, 1);
+      expect(
+        xml.readAsStringSync(),
+        contains('of test/a_test.dart timed out after'),
+      );
+    });
+  });
+
   group('integrationRunFailed', () {
     test(
       'passes with executed cases, fails on failure, suite error, or zero executed cases',

@@ -58,6 +58,7 @@ exports_files(
         "flutter_integration_test_runner.dart",
         "flutter_integration_test_launcher.dart",
         "flutter_integration_test_web_serve.dart",
+        "flutter_web_test.dart",
         "flutter_integration_test_android.dart",
         "flutter_integration_test_ios.dart",
         "ios_simulator_boot.dart",
@@ -253,6 +254,7 @@ dart_binary(
         "flutter_integration_test_ios.dart",
         "flutter_integration_test_launcher.dart",
         "flutter_integration_test_web_serve.dart",
+        "flutter_web_test.dart",
         "ios_simulator_boot.dart",
         "lib/adb_server.dart",
         "run_home.dart",
@@ -618,6 +620,10 @@ _UNIT_TESTS = {
             "@rules_dart//dart/runfiles",
         ],
     ),
+    "flutter_web_test_test": (
+        "flutter_web_test.dart",
+        ["@tool_deps//:boolean_selector"],
+    ),
     "flutter_drive_runner_test": (
         "flutter_drive_runner.dart",
         [
@@ -720,6 +726,7 @@ _TOOL_SRCS = {
         "flutter_integration_test_ios.dart",
         "flutter_integration_test_launcher.dart",
         "flutter_integration_test_web_serve.dart",
+        "flutter_web_test.dart",
         "ios_simulator_boot.dart",
         "lib/adb_server.dart",
         "run_home.dart",
@@ -727,6 +734,11 @@ _TOOL_SRCS = {
         "zip_reader.dart",
         "zip_unpack.dart",
         "zip_writer.dart",
+    ],
+    "flutter_web_test.dart": [
+        "flutter_integration_test_launcher.dart",
+        "flutter_integration_test_web_serve.dart",
+        "test_support.dart",
     ],
     "flutter_integration_test_ios.dart": [
         "android_emulator_boot.dart",
@@ -737,6 +749,7 @@ _TOOL_SRCS = {
         "flutter_integration_test_launcher.dart",
         "flutter_integration_test_runner.dart",
         "flutter_integration_test_web_serve.dart",
+        "flutter_web_test.dart",
         "ios_simulator_boot.dart",
         "lib/adb_server.dart",
         "run_home.dart",
