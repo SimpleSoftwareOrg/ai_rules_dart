@@ -45,6 +45,7 @@ void main() {
   group('webModulePageScript', _scriptTests);
   group('layOutWebModules', _layOutTests);
   group('joined scripts', _joinTests);
+  group('a group of tests', _groupTests);
   group('writeWebModulePage', _toolTests);
 }
 
@@ -230,7 +231,7 @@ void _scriptTests() {
     final WebModule app = _module('app', libraries: ['a:a']);
     Map<String, dynamic> config({required int depth}) => _configOf(
       webModulePageScript(
-        modules: [app],
+        files: app.files,
         entry: 'a:a',
         sdk: _sdk,
         rootDepth: depth,
@@ -244,9 +245,7 @@ void _scriptTests() {
 
   test('is ASCII, and escapes what means something in a URL', () {
     final String script = webModulePageScript(
-      modules: [
-        _module('a#b c', libraries: ['package:ü/\u{1F600}.dart']),
-      ],
+      files: _module('a#b c', libraries: ['package:ü/\u{1F600}.dart']).files,
       entry: 'package:ü/\u{1F600}.dart',
       sdk: _sdk,
     );
@@ -483,6 +482,139 @@ void _joinTests() {
       expect(lineEndsIn(utf8.encode(text)), count);
     });
   }
+}
+
+void _groupTests() {
+  late Directory root;
+  setUp(() {
+    root = Directory(
+      Platform.environment['TEST_TMPDIR'] ?? Directory.systemTemp.path,
+    ).createTempSync('web_module_group');
+    File('${root.path}/sdk.js').writeAsStringSync('sdk');
+  });
+  tearDown(() => root.deleteSync(recursive: true));
+
+  void module(String name, Map<String, List<String>> libraries) {
+    File('${root.path}/$name/index.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode({
+          'files': [
+            {'path': '0.js', 'libraries': libraries},
+          ],
+        }),
+      );
+    File('${root.path}/$name/0.js').writeAsStringSync('dartDevEmbedder.$name;');
+  }
+
+  // Lays out the tests `<name>_test.dart` on the modules of each, the last of
+  // which is its own, and returns the settings of their pages.
+  List<Map<String, dynamic>> layOut(Map<String, List<String>> tests) {
+    final served = Directory('${root.path}/served');
+    layOutWebModuleGroup(
+      tests: [
+        for (final MapEntry(key: name, value: modules) in tests.entries)
+          (
+            testPath: '${name}_test.dart',
+            spec: parseWebModulesSpec([
+              'entry=$name:main',
+              for (final key in [
+                'module_loader',
+                'dart_sdk',
+                'dart_sdk_map',
+                'stack_trace_mapper',
+              ])
+                '$key=sdk.js',
+              for (final module in modules) 'module=$module',
+            ]),
+          ),
+      ],
+      directory: served,
+      locate: (path) => '${root.path}/$path',
+    );
+    return [
+      for (final name in tests.keys)
+        _configOf(
+          File('${served.path}/${name}_test.dart.browser_test.dart.js')
+              .readAsStringSync(),
+        ),
+    ];
+  }
+
+  List<Object?> scripts(Map<String, dynamic> config) => [
+    for (final script in config['joined'] as List<dynamic>)
+      (script as Map<String, dynamic>)['url'],
+  ];
+
+  test('gives all pages one script of what any of them depends on', () {
+    module('common', {'common:lib': []});
+    module('only', {'only:lib': []});
+    module('a', {
+      'a:main': ['common:lib'],
+    });
+    module('b', {
+      'b:main': ['common:lib', 'only:lib'],
+    });
+    final List<Map<String, dynamic>> pages = layOut({
+      'a': ['common', 'a'],
+      'b': ['common', 'only', 'b'],
+    });
+    expect(scripts(pages[0]), ['joined/deps.js', 'joined/0/main.js']);
+    expect(scripts(pages[1]), ['joined/deps.js', 'joined/1/main.js']);
+    expect(
+      File('${root.path}/served/joined/deps.js').readAsStringSync(),
+      'dartDevEmbedder.common;\ndartDevEmbedder.only;\n',
+    );
+    // The table of a page has to name the files of its own scripts.
+    expect(pages[0]['files'], [
+      'modules/common/0.js',
+      'modules/only/0.js',
+      'modules/a/0.js',
+    ]);
+    expect(pages.map((page) => page['clearStorage']), everyElement(isTrue));
+  });
+
+  test('joins nothing when a library would be defined twice', () {
+    module('one', {'x:lib': []});
+    module('two', {'x:lib': []});
+    for (final name in ['a', 'b']) {
+      module(name, {
+        '$name:main': ['x:lib'],
+      });
+    }
+    final List<Map<String, dynamic>> pages = layOut({
+      'a': ['one', 'a'],
+      'b': ['two', 'b'],
+    });
+    expect(pages.map((page) => page['joined']), everyElement(isEmpty));
+    expect(pages[0]['files'], ['modules/one/0.js', 'modules/a/0.js']);
+    expect(pages[1]['files'], ['modules/two/0.js', 'modules/b/0.js']);
+  });
+
+  test('joins nothing when a file of one test is a dependency of another', () {
+    module('dep', {'x:lib': []});
+    module('a', {
+      'a:main': ['x:lib'],
+    });
+    module('b', {
+      'b:main': ['x:lib'],
+      'x:lib': [],
+    });
+    final List<Map<String, dynamic>> pages = layOut({
+      'a': ['dep', 'a'],
+      'b': ['b'],
+    });
+    expect(pages.map((page) => page['joined']), everyElement(isEmpty));
+  });
+
+  test('a page alone clears nothing', () {
+    module('a', {'a:main': []});
+    final Map<String, dynamic> page = layOut({
+      'a': ['a'],
+    }).single;
+    expect(page, isNot(contains('clearStorage')));
+    expect(scripts(page), ['joined/main.js']);
+  });
 }
 
 void _toolTests() {

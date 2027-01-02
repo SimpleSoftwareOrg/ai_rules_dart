@@ -12,7 +12,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
 - `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
-- `dart_test_group`: Experimental. Runs several `dart_test` files in one `package:test` process.
+- `dart_test_group`: Experimental. Runs several `dart_test` or `dart_web_test` files in one `package:test` process.
 - `dart_web_test`: Runs a `package:test` suite in headless Chrome.
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
@@ -636,7 +636,7 @@ Forwards keyword arguments to `dart_test`.
 ```starlark
 load("@rules_dart//dart:defs.bzl", "dart_test_group")
 
-dart_test_group(name, concurrency = 4, tags = None, **kwargs)
+dart_test_group(name, concurrency = None, tags = None, **kwargs)
 ```
 
 Experimental. Runs the files of several `dart_test` targets in one `package:test` process.
@@ -647,6 +647,9 @@ and results. The group compiles nothing and reuses the members' kernels.
 A file that calls `exit()` or changes `Directory.current` affects the
 others. An edit of one file reruns every file of the group, so keep the
 separate targets for editing: the members stay targets of their own.
+The members can be `dart_web_test` targets on web modules instead. They
+run in one browser, one file at a time, and share its IndexedDB and
+caches. A file that breaks the browser fails the group.
 Use `dart_test_group` only where the suite host does not apply and most runs
 repeat all the tests; otherwise separate `dart_test` targets cost less.
 
@@ -655,9 +658,9 @@ repeat all the tests; otherwise separate `dart_test` targets cost less.
 | Parameter | Required | Default | Description |
 | --- | --- | --- | --- |
 | `name` | Yes | — | The target's name. |
-| `concurrency` | No | `4` | Experimental. How many files run at a time. Over 1, the target gets a `cpu:<concurrency>` tag, so Bazel reserves as many CPUs. |
+| `concurrency` | No | `None` | Experimental. How many files run at a time, by default 4. Over 1, the target gets a `cpu:<concurrency>` tag, so Bazel reserves as many CPUs. Browser tests take 1. That is the default when one of `tests` is a `dart_web_test` declared above the group in the same package. |
 | `tags` | No | `None` | The target's tags. |
-| `**kwargs` | No | — | `tests`, the `dart_test` targets, and the common test attributes (`size`, `timeout`, `flaky`). There is no `shard_count`. |
+| `**kwargs` | No | — | `tests`, the `dart_test` or `dart_web_test` targets, and the common test attributes (`size`, `timeout`, `flaky`). There is no `shard_count`. |
 
 ### Attributes forwarded via `**kwargs`
 
@@ -665,4 +668,4 @@ Forwards keyword arguments to `dart_group_test`.
 
 | Attribute | Type | Mandatory | Default | Description |
 | --- | --- | --- | --- | --- |
-| `tests` | `LABEL_LIST` | Yes | — | Experimental. The `dart_test` targets whose files run in this group. Each must depend on `package:test`, and they must share the runner, project directory, tag selectors, `env` and `env_inherit`. |
+| `tests` | `LABEL_LIST` | Yes | — | Experimental. The `dart_test` targets whose files run in this group. Each must depend on `package:test`, and they must share the runner, project directory, tag selectors, `env` and `env_inherit`. Or `dart_web_test` targets with `compiler = "dartdevc"`, which must share `defines` too: they run in one browser. |

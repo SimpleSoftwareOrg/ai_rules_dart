@@ -80,8 +80,8 @@ dart_web_test(
   `srcs` adds Dart sources compiled with the suite, `env` sets the runner's
   environment and `data` adds files to its runfiles. Browser code has no
   `dart:io`, and a test that reads files cannot be compiled for the browser.
-- Filters, shards and tag attributes are not yet available on
-  `dart_web_test` (see [#593](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/593)).
+- `--test_filter` works as for `dart_test`. Shards and tag attributes are not
+  yet available on `dart_web_test` (see [#593](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/593)).
 
 ### Web modules (experimental)
 
@@ -356,6 +356,76 @@ your machine runs the separate targets. With the members `manual`, as above:
 - `dart_analyze` and `dart_format` of rules_dart 1.13.0 and older do not check
   them, and nothing says so: list them in a `dart_analysis_test` there. Newer
   versions check them through the group.
+
+### Browser tests in one Chrome
+
+A group also takes `dart_web_test` targets on [web modules](#web-modules-experimental).
+One Chrome starts, and runs their files one after another:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_test_group", "dart_web_test")
+
+[dart_web_test(
+    name = name,
+    size = "small",
+    compiler = "dartdevc",
+    main = "test/%s.dart" % name,
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+) for name in ["a_web_test", "b_web_test"]]
+
+dart_test_group(
+    name = "web_tests",
+    size = "medium",
+    tests = [":a_web_test", ":b_web_test"],
+)
+```
+
+Most of a small browser test is the start of Chrome and the loading of the
+modules. A group pays for that once, and compiles nothing again. Counted with
+20 small test files over 500 libraries, everything built, in billions of CPU
+instructions, Bazel included, two rounds:
+
+| what runs                                      | separate targets | group      |
+| ---------------------------------------------- | ---------------- | ---------- |
+| all 20 files, after an edit that reaches them  | 165.9, 168.1     | 37.6, 40.2 |
+| one file of the 20, after an edit of that file | 13.2, 13.5       | 36.9, 39.6 |
+
+**Use it** where an edit usually reaches most of the files, such as an edit to a
+library below all of them. **It is the wrong choice** where you edit one test
+file at a time: the group runs every file again. Computed from these numbers, the
+group of 20 is cheaper from about five files that an edit reaches.
+
+What the files share, and what they do not:
+
+| of the browser                                                  | in a group                                              |
+| --------------------------------------------------------------- | ------------------------------------------------------- |
+| `window`, the document, static and top-level variables          | new for each file                                       |
+| `localStorage`, `sessionStorage`, cookies that a script can see | cleared before each file                                |
+| IndexedDB, `caches`, service workers                            | **shared**: a later file finds what an earlier one left |
+| `window.top`, the page around the tests                         | **shared**                                              |
+
+A file that stores something in a shared place removes it itself, or stays out of
+the group.
+
+- **A file that breaks the browser fails the group.** When a file crashes the
+  browser or leaves the page, the group names it and counts it as failed. Each
+  file that had not started yet then runs in a browser of its own, and its result
+  counts. If the report does not tell which file it was, the group names those
+  that it can be, and fails.
+- **A file that hangs holds the whole group** until Bazel's time limit. The files
+  after it have no result in that run: the log lists them as not started, and
+  `test.xml` has an error for each.
+- `concurrency` is 1. That is the default when one of `tests` is a
+  `dart_web_test` declared above the group in the same package; write it
+  otherwise. Another value fails.
+- All members are browser tests, name `compiler = "dartdevc"` or get it from the
+  setting, and agree on `defines`, `env` and the `pubspec` directory. So
+  `bazel test -c opt` refuses a group whose members take their compiler from the
+  setting.
+- The files run in the order of `tests`.
+- `--test_filter` and `test.xml` work as for the files alone. `shard_count`,
+  forced shards and `--debug` are refused, and a group writes no coverage.
 
 ## Tests that fail only sometimes
 

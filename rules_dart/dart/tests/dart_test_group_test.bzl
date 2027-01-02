@@ -1,7 +1,9 @@
 """Analysis tests for `dart_test_group`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load("//dart:defs.bzl", "dart_code_asset", "dart_test", "dart_test_group")
+load("//dart:defs.bzl", "dart_code_asset", "dart_test", "dart_test_group", "dart_web_test")
+load("//dart/private:chrome_headless_shell_repo.bzl", "CHROME_HEADLESS_SHELL_COMPATIBLE")
+load(":web_test_compiler_test.bzl", "fake_test_package")
 
 visibility(["//dart/..."])
 
@@ -29,6 +31,27 @@ def _group_test_impl(ctx):
     return analysistest.end(env)
 
 _group_test = analysistest.make(_group_test_impl)
+
+def _web_group_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    run_env = target[RunEnvironmentInfo].environment
+    for key in ["RULES_DART_CHROME", "RULES_DART_TEST_RUNNER", "RULES_DART_TEST_SUITES"]:
+        asserts.true(env, run_env.get(key, "") != "", "the launcher gets " + key)
+    asserts.false(env, "RULES_DART_TEST_WEB_MODULES" in run_env, "a group's environment names no single suite")
+    specs = [
+        json.decode(a.content)
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "FileWrite" and a.content.startswith("{")
+    ]
+    asserts.equals(env, 1, len(specs))
+    spec = specs[0]
+    asserts.true(env, spec["browser"])
+    asserts.equals(env, 1, spec["concurrency"], "a browser runs one file at a time")
+    asserts.true(env, all([s["dill"].endswith(".web_modules") for s in spec["suites"]]), "each suite names its modules")
+    return analysistest.end(env)
+
+_web_group_test = analysistest.make(_web_group_test_impl)
 
 def dart_test_group_test_suite(name):
     """Declares the analysis tests for `dart_test_group`.
@@ -121,6 +144,54 @@ def dart_test_group_test_suite(name):
     group("group_one_package", [":group_package_a", ":group_package_a2"])
     _group_test(name = name + "_accepts_one_package", target_under_test = ":group_one_package")
 
+    fake_test_package(
+        name = "group_web_package",
+        testonly = True,
+        library = "//dart/tests/web_module_fixture/test_package",
+        main = "//dart/tests/web_module_fixture:main.dart",
+        tags = ["manual"],
+    )
+    for member_name, attrs in {
+        "group_web_a": {},
+        "group_web_b": {},
+        "group_web_defines": {"defines": ["x=1"]},
+        "group_web_dart2js": {"compiler": "dart2js"},
+    }.items():
+        native.genrule(
+            name = member_name + "_main",
+            outs = [member_name + ".dart"],
+            cmd = "echo 'void main() {}' > $@",
+        )
+        dart_web_test(
+            name = member_name,
+            compiler = attrs.get("compiler", "dartdevc"),
+            defines = attrs.get("defines", []),
+            main = member_name + ".dart",
+            tags = ["manual", "no-dart-analyze", "no-dart-format"],
+            deps = [":group_web_package"],
+        )
+    group("group_web_ok", [":group_web_a", ":group_web_b"])
+    _web_group_test(
+        name = name + "_accepts_web",
+        target_compatible_with = CHROME_HEADLESS_SHELL_COMPATIBLE,
+        target_under_test = ":group_web_ok",
+    )
+
+    refused_web = {
+        "web_and_vm": ([":group_web_a", ":group_a"], {}, "group_web_a is a browser test, and these are not: @@//dart/tests:group_a"),
+        "web_concurrency": ([":group_web_a"], {"concurrency": 2}, "runs one file at a time"),
+        "web_dart2js": ([":group_web_a", ":group_web_dart2js"], {}, "compiler = \"dartdevc\"` on these"),
+        "web_defines": ([":group_web_a", ":group_web_defines"], {}, "differ in `defines`"),
+    }
+    for case, (tests, attrs, expected) in refused_web.items():
+        group("group_refused_" + case, tests, **attrs)
+        _failure_test(
+            name = name + "_refuses_" + case,
+            expected = expected,
+            target_compatible_with = CHROME_HEADLESS_SHELL_COMPATIBLE,
+            target_under_test = ":group_refused_" + case,
+        )
+
     refused = {
         "empty": ([], "`tests` is empty"),
         "plain": ([":group_plain"], "these are not: @@//dart/tests:group_plain"),
@@ -154,5 +225,6 @@ def dart_test_group_test_suite(name):
 
     native.test_suite(
         name = name,
-        tests = [name + "_accepts", name + "_accepts_one_package"] + [name + "_refuses_" + case for case in refused],
+        tests = [name + "_accepts", name + "_accepts_one_package", name + "_accepts_web"] +
+                [name + "_refuses_" + case for case in refused.keys() + refused_web.keys()],
     )

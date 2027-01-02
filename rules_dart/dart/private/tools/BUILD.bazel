@@ -690,6 +690,14 @@ dart_test(
 )
 
 dart_test(
+    name = "test_runner_web_group_test",
+    size = "small",
+    srcs = ["test_runner_group.dart"],
+    main = "test_runner_web_group_test.dart",
+    deps = ["@ext_pub_deps//:test"],
+)
+
+dart_test(
     name = "test_runner_coverage_test",
     # About 15 s alone on a hosted runner, 30 s in the sweep (spawns real Dart VMs): over half of small's 60 s (#1987).
     size = "medium",

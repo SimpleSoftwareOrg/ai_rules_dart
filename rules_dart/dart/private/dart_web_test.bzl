@@ -14,6 +14,7 @@ load(
     "WEB_TEST_COMPILER_ATTR",
     "resolve_web_test_compiler",
     "web_test_deps_transition",
+    "web_test_transition",
 )
 load(
     "//dart/private:common.bzl",
@@ -34,6 +35,7 @@ load("//dart/private:package_files.bzl", "collect_transitive_package_files")
 load("//dart/private:semver.bzl", "parse_semver")
 load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
 load("//dart/private:test_package_roots.bzl", "write_package_roots")
+load("//dart/private:test_runner_info.bzl", "DartWebTestSuiteInfo")
 load("//dart/private:web_modules.bzl", "DartWebModuleSdkInfo", "write_web_modules_spec")
 
 visibility(["//dart/..."])
@@ -161,7 +163,8 @@ def _web_modules_program(ctx):
       ctx: The rule context.
 
     Returns:
-      `struct(env, files)`, as `_web_test_providers` takes them.
+      `struct(env, files, modules)`: the first two as `_web_test_providers` takes
+      them, and the file that lists the modules.
     """
     main = ctx.file.main
     own_files = [main] + [f for f in ctx.files.srcs if f != main]
@@ -181,6 +184,7 @@ def _web_modules_program(ctx):
     return struct(
         env = {"RULES_DART_TEST_WEB_MODULES": runfiles_path(spec.spec, ctx.workspace_name)},
         files = depset([spec.spec], transitive = [spec.files]),
+        modules = spec.spec,
     )
 
 def _dart_web_test_impl(ctx):
@@ -192,7 +196,7 @@ def _dart_web_test_impl(ctx):
     )
     if compiler == "dartdevc":
         program = _web_modules_program(ctx)
-        return _web_test_providers(ctx, packages, program_env = program.env, program_files = program.files)
+        return _web_test_providers(ctx, packages, program_env = program.env, program_files = program.files, modules = program.modules)
 
     bootstrap = _write_bootstrap(ctx, "%s:///src/%s" % (STABLE_SCHEME, ctx.file.main.short_path))
     precompiled = ctx.actions.declare_directory(ctx.label.name + ".precompiled")
@@ -214,7 +218,7 @@ def _dart_web_test_impl(ctx):
         program_files = depset([precompiled]),
     )
 
-def _web_test_providers(ctx, packages, program_env, program_files):
+def _web_test_providers(ctx, packages, program_env, program_files, modules = None):
     """Declares the launcher of a compiled browser test and returns its providers.
 
     Args:
@@ -222,6 +226,8 @@ def _web_test_providers(ctx, packages, program_env, program_files):
       packages: The `DartPackageInfo` records the test's compile resolves against.
       program_env: The launcher's variable that names the compiled test.
       program_files: The depset of files the test's page loads, for the runfiles.
+      modules: The file that lists the web modules, or None where dart2js
+        compiled the test.
 
     Returns:
       The list of providers of the test rule.
@@ -246,10 +252,13 @@ def _web_test_providers(ctx, packages, program_env, program_files):
     } | program_env
     if ctx.file.pubspec:
         env["RULES_DART_TEST_PROJECT_DIR"] = _project_dir(ctx)
+    launcher_env = {key: env[key] for key in _SHARED_LAUNCHER_ENV if key in env}
+    user_env = {}
     for key, value in ctx.attr.env.items():
         if key.startswith("RULES_DART_"):
             fail("%s: `env` cannot set %s; rules_dart uses the RULES_DART_ prefix to drive the test" % (ctx.label, key))
-        env[key] = ctx.expand_location(value, ctx.attr.data)
+        user_env[key] = ctx.expand_location(value, ctx.attr.data)
+    env.update(user_env)
     executable, env_info, tool_runfiles = create_test_executable(
         ctx,
         ctx.attr._tool,
@@ -281,7 +290,32 @@ def _web_test_providers(ctx, packages, program_env, program_files):
         DefaultInfo(executable = executable, runfiles = runfiles),
         env_info,
         dart_analyzable_info(deps = ctx.attr.deps, srcs = [ctx.file.main] + ctx.files.srcs),
+        DartWebTestSuiteInfo(
+            compiler = "dartdevc" if modules else "dart2js",
+            modules = modules,
+            defines = ctx.attr.defines,
+            test_path = _test_path(ctx),
+            main = ctx.file.main,
+            package_roots = package_roots,
+            packages = packages,
+            project_dir = env.get("RULES_DART_TEST_PROJECT_DIR"),
+            launcher_env = launcher_env,
+            env = user_env,
+            env_inherit = [],
+            args = ctx.attr.args,
+            has_code_assets = False,
+            runfiles = runfiles,
+        ),
     ]
+
+# The launcher's variables that the files of a `dart_test_group` must agree on.
+_SHARED_LAUNCHER_ENV = [
+    "RULES_DART_CHROME",
+    "RULES_DART_CHROME_FONTCONFIG",
+    "RULES_DART_DART",
+    "RULES_DART_TEST_PROJECT_DIR",
+    "RULES_DART_TEST_RUNNER",
+]
 
 _DART_WEB_TEST_ATTRS = {
     "main": attr.label(
@@ -303,6 +337,10 @@ _DART_WEB_TEST_ATTRS = {
     "pubspec": attr.label(
         doc = "The project's `pubspec.yaml`. The test runs in its directory, as `dart test` runs a test in its package's. Without it the test runs in the runfiles root of the main repository.",
         allow_single_file = ["pubspec.yaml"],
+    ),
+    "_allowlist_function_transition": attr.label(
+        doc = "Allowlist target permitting the Starlark function transition this rule applies.",
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
     ),
     "_chrome_all_files": attr.label(
         doc = "Every file of the pinned headless Chrome runtime, made available in runfiles.",
@@ -366,6 +404,7 @@ _DART_WEB_TEST_DOC = (
 
 dart_web_test = rule(
     implementation = _dart_web_test_impl,
+    cfg = web_test_transition,
     attrs = _DART_WEB_TEST_ATTRS,
     test = True,
     toolchains = ["//dart:toolchain_type", "//dart:exec_tools_toolchain_type"] + COPY_TO_DIRECTORY_TOOLCHAINS,
