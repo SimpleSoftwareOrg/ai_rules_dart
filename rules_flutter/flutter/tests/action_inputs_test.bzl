@@ -410,7 +410,7 @@ def _web_inputs_test_impl(ctx):
     )
     return analysistest.end(env)
 
-def _assert_web_guarded(env, action, context):
+def _assert_web_guarded(env, action, context, from_kernel = False):
     """A web compile runs behind `web_guard`, reads in place, and has its read set checked.
 
     `web_guard` refuses disallowed directives in the compile's main and
@@ -420,7 +420,8 @@ def _assert_web_guarded(env, action, context):
     then the exec root `.`, and no input is a staged copy. Because the exec
     root carries files the action did not declare, the compile wrapper gets
     the same manifest (`--declared-inputs=`) and checks the compiler's own
-    dependency report against it.
+    dependency report against it. A compile `from_kernel` reads no source, so
+    it mounts nothing.
     """
     argv = action.argv if action else []
     guards = [a for a in argv if a.split("/")[-1] in ("web_guard", "web_guard.exe")]
@@ -460,11 +461,14 @@ def _assert_web_guarded(env, action, context):
             roots.append(argv[i + 1])
         elif a.startswith("--multi-root="):
             roots.append(a.split("=", 1)[1])
-    asserts.true(
-        env,
-        len(roots) > 0 and roots[-1] == ".",
-        "%s must read its sources in place, the exec root last, got multi-roots %r" % (context, roots),
-    )
+    if from_kernel:
+        asserts.equals(env, [], roots, "%s mounts nothing" % context)
+    else:
+        asserts.true(
+            env,
+            len(roots) > 0 and roots[-1] == ".",
+            "%s must read its sources in place, the exec root last, got multi-roots %r" % (context, roots),
+        )
     for root in roots[:-1]:
         asserts.true(
             env,
@@ -479,9 +483,10 @@ def _assert_web_guarded(env, action, context):
     )
 
 def _web_guard_inputs_test_impl(ctx):
-    """`FlutterDart2Wasm` and `FlutterDart2JS` are guarded."""
+    """`FlutterDart2Wasm`, `FlutterDart2JS` and the front end it may have as its own action are guarded."""
     env = analysistest.begin(ctx)
-    for mnemonic in ["FlutterDart2Wasm", "FlutterDart2JS"]:
+    from_kernel = flutter_line(ctx).icon_tree_shaker == "const_finder"
+    for mnemonic in ["FlutterDart2Wasm", "FlutterDart2JS"] + (["FlutterDart2JSCFE"] if from_kernel else []):
         actions = [a for a in analysistest.target_actions(env) if a.mnemonic == mnemonic]
         asserts.true(
             env,
@@ -489,11 +494,12 @@ def _web_guard_inputs_test_impl(ctx):
             "expected %s actions, got %s" % (mnemonic, [a.mnemonic for a in analysistest.target_actions(env)]),
         )
         for action in actions:
-            _assert_web_guarded(env, action, mnemonic)
+            _assert_web_guarded(env, action, mnemonic, from_kernel = from_kernel and mnemonic == "FlutterDart2JS")
     return analysistest.end(env)
 
 _web_guard_inputs_test = analysistest.make(
     _web_guard_inputs_test_impl,
+    attrs = FLUTTER_LINE_ATTR,
     config_settings = {str(Label("//flutter:fastbuild_mode")): "release"},
 )
 

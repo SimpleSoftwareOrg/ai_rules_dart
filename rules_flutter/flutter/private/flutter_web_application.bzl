@@ -18,6 +18,8 @@ A debug build skips the JS fallback unless `js_fallback` asks for it, as
 
 Both dart2wasm and dart2js take .dart source directly (not kernel .dill),
 so we skip the frontend_server kernel compilation step used by desktop/mobile.
+On a line whose icon tree shaker reads a kernel, dart2js's front end writes that
+kernel in an action of its own, and the dart2js compile starts from it.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
@@ -243,7 +245,7 @@ def _js_options(ctx):
         source_maps = ctx.attr.source_maps,
     )
 
-def _web_compile_wasm(ctx, compile):
+def _web_compile_wasm(ctx, compile, js_kernel):
     """Compiles the primary dart2wasm output, plus the dart2js fallback when asked.
 
     The fallback is skipped when `compile.js_fallback` is False (by default in
@@ -254,6 +256,11 @@ def _web_compile_wasm(ctx, compile):
     names: dart2wasm embeds a sourceMappingURL referencing `<output>.map`
     by name, so the compiled name and the shipped name must be the same
     for the browser to find the map.
+
+    Args:
+        ctx: The rule context.
+        compile: The `compile` struct the rule implementation gathered.
+        js_kernel: The kernel directory the fallback is compiled from, or None.
 
     Returns:
       A `(builds, compile_outputs, compile_copies, dart2js_dirs)` tuple.
@@ -283,6 +290,7 @@ def _web_compile_wasm(ctx, compile):
             _js_options(ctx),
             "canvaskit",
             output_js_fallback_dir,
+            kernel = js_kernel,
         ))
         builds.append(_JS_BUILD)
         dart2js_dirs.append(output_js_fallback_dir)
@@ -298,8 +306,13 @@ def _web_compile_wasm(ctx, compile):
         compile_copies.append({"src": output_wasm_map.path, "dst": "main.dart.wasm.map"})
     return builds, compile_outputs, compile_copies, dart2js_dirs
 
-def _web_compile_js_only(ctx, compile):
+def _web_compile_js_only(ctx, compile, js_kernel):
     """Compiles the JS-only output (tree artifact for deferred loading).
+
+    Args:
+        ctx: The rule context.
+        compile: The `compile` struct the rule implementation gathered.
+        js_kernel: The kernel directory the program is compiled from, or None.
 
     Returns:
       A `(builds, compile_outputs, compile_copies, dart2js_dirs)` tuple.
@@ -310,10 +323,11 @@ def _web_compile_js_only(ctx, compile):
         _js_options(ctx),
         compile.renderer,
         output_js_dir,
+        kernel = js_kernel,
     ))
     return [_JS_BUILD], [], [], [output_js_dir]
 
-def _web_compile_program(ctx, compile):
+def _web_compile_program(ctx, compile, js_kernel):
     """Runs Step 2: compile to WASM (with JS fallback) or JS only.
 
     `web_template` is compiled against `@rules_flutter//flutter:toolchain_type`
@@ -325,14 +339,19 @@ def _web_compile_program(ctx, compile):
     so the compile actions always execute within the Flutter engine's bundled
     `dart-sdk/`.
 
+    Args:
+        ctx: The rule context.
+        compile: The `compile` struct the rule implementation gathered.
+        js_kernel: The kernel directory dart2js compiles from, or None.
+
     Returns:
       A struct with `builds`, `compile_outputs`, `compile_copies` and
       `dart2js_dirs`.
     """
     if ctx.attr.compiler == "dart2wasm":
-        builds, compile_outputs, compile_copies, dart2js_dirs = _web_compile_wasm(ctx, compile)
+        builds, compile_outputs, compile_copies, dart2js_dirs = _web_compile_wasm(ctx, compile, js_kernel)
     else:
-        builds, compile_outputs, compile_copies, dart2js_dirs = _web_compile_js_only(ctx, compile)
+        builds, compile_outputs, compile_copies, dart2js_dirs = _web_compile_js_only(ctx, compile, js_kernel)
     return struct(
         builds = builds,
         compile_outputs = compile_outputs,
@@ -349,14 +368,15 @@ def _web_tree_shake_kernel(ctx, compile, renderer):
     environment, and a `--target flutter` kernel against the VM platform takes
     the VM branch, so a font shaken from it lacks glyphs the shipped program
     draws. `dart compile js --cfe-only` is what stock runs to produce the
-    `app.dill` const_finder reads; it takes the same sources as the shipped
-    program, with the shipped renderer's defines.
+    `app.dill` const_finder reads. As there, it is the front end of the dart2js
+    program where the bundle has one, so its defines are that program's; the
+    kernel of a WASM-only bundle carries the WASM renderer's.
 
     Returns:
       The compile's output directory, whose `app.dill` is the kernel.
     """
     out = ctx.actions.declare_directory(ctx.label.name + "_icon_kernel")
-    flutter_dart2js_cfe_action(ctx, make_dart2js_cfe_request(compile, renderer, out))
+    flutter_dart2js_cfe_action(ctx, make_dart2js_cfe_request(compile, _js_options(ctx), renderer, out))
     return out
 
 def _web_native_module_files(ctx):
@@ -557,7 +577,14 @@ def _flutter_web_bundle_impl(ctx):
         record_uses = shake_icons and not shake_from_kernel,
         js_fallback = ctx.attr.compiler == "dart2wasm" and resolve_web_js_fallback(ctx.attr.js_fallback, mode, ctx.attr.dump_info),
     )
-    program = _web_compile_program(ctx, compile)
+
+    # On a line whose shaker reads a kernel, that kernel is the front end's half of the dart2js compile, where there is one.
+    icon_kernel = None
+    js_kernel = None
+    if shake_icons and shake_from_kernel:
+        icon_kernel = _web_tree_shake_kernel(ctx, compile, "canvaskit" if compile.js_fallback else compile.renderer)
+        js_kernel = icon_kernel if ctx.attr.compiler == "dart2js" or compile.js_fallback else None
+    program = _web_compile_program(ctx, compile, js_kernel)
 
     # Step 3: the web directory, written by the Flutter tool's own code
     # around the compiled program, as `flutter build web` writes it: the
@@ -567,7 +594,6 @@ def _flutter_web_bundle_impl(ctx):
     # against the uses the compilers recorded of the program, or, on a line
     # whose shaker reads the kernel, against a kernel of the program the web
     # compiler's front end writes, as the tool compiles one for dart2js.
-    icon_kernel = _web_tree_shake_kernel(ctx, compile, compile.renderer) if shake_icons and shake_from_kernel else None
     output_dir, output_groups = _web_write_bundle(ctx, flutter_sdk_info, program, struct(
         mode = mode,
         renderer = renderer,
