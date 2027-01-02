@@ -3088,7 +3088,8 @@ jobs:
         run: |
           # The first line also runs on pushes to main (flutter-ci.yaml, dev-loop-linux).
           .github/scripts/dev_loop_linux.sh 3.47.9 25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a
-          .github/scripts/dev_loop_linux.sh 3.50.3 2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
+          .github/scripts/dev_loop_linux.sh 3.50.3 2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce \
+            --may-have-no-compiler
           rm -rf "$RUNNER_TEMP/flutter-sdk/3.50.3"
       - name: Red case — verify driver fails when hot reload is broken on purpose
         env:

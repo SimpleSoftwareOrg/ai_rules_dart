@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_dev/src/bazel.dart';
+import 'package:flutter_dev/src/desktop_launch.dart' show ofEndedSessions;
 import 'package:flutter_dev/src/options.dart';
 import 'package:flutter_dev/src/reload_compiler_versions.dart';
 import 'package:rules_dart_ide/rules_dart_ide.dart' show BuildOutputs;
@@ -18,8 +19,33 @@ import 'package:rules_dart_ide/rules_dart_ide.dart' show BuildOutputs;
 /// The stock tool's option for the file it starts in place of its compile server.
 const String starterOption = '--frontend-server-starter-path';
 
-/// Why a session uses the stock compile server; `failed` when it could have had the rules' one.
-typedef StockReason = ({String why, bool failed});
+/// Why a session uses the stock compile server; `failure` when it could have had the rules' one.
+typedef StockReason = ({String why, Failure? failure});
+
+/// Whether what failed is worth another attempt at the next session.
+enum Failure {
+  /// It may be gone by then: a full disk, a build that somebody stopped.
+  passing,
+
+  /// It would fail again, after the same wait: a compile, or a download from a host that does not
+  /// answer.
+  lasting,
+}
+
+/// What an attempt to build and run the compiler for [dartVersion] depends on, beside [setup]
+/// (`Bazel.setup`): one that failed is not made again while this is the same.
+String attemptKey(
+  String dartVersion,
+  List<Object> setup,
+  Map<String, String> environment,
+) => jsonEncode(<Object?>[
+  dartVersion,
+  ...setup,
+  for (final name in const <String>['http_proxy', 'https_proxy', 'no_proxy'])
+    for (final n in <String>[name, name.toUpperCase()])
+      // Without a password: this is written to a file.
+      environment[n]?.replaceFirst(RegExp('//.*@'), '//'),
+]);
 
 /// The Dart version of the stock SDK at [flutterRoot], or null when it does not say.
 String? stockDartVersion(String flutterRoot) {
@@ -27,9 +53,14 @@ String? stockDartVersion(String flutterRoot) {
   return file.existsSync() ? file.readAsStringSync().trim() : null;
 }
 
-/// Why a session with [options] and a stock tool of [dartVersion] cannot use the rules' compiler,
-/// or null when it can. Bazel is not asked for the compiler then.
-String? sessionReason(Options options, String? dartVersion) {
+/// Why a session with [options] and a stock tool of [dartVersion] cannot use the rules' compiler for
+/// an app that is a debug build or not ([debugApp]), or null when it can. Bazel is not asked for the
+/// compiler then.
+String? sessionReason(
+  Options options,
+  String? dartVersion, {
+  required bool debugApp,
+}) {
   if (options.command == 'attach') {
     return 'stock `flutter attach` has no option for another one';
   }
@@ -38,8 +69,15 @@ String? sessionReason(Options options, String? dartVersion) {
     return 'a ${options.mode.name} session has no hot reload';
   }
   if (options.noHot) return 'a session with --no-hot has no hot reload';
+  if (options.hasOption('--no-resident')) {
+    return 'a session with --no-resident has no hot reload';
+  }
+  if (!debugApp) return 'the app is no debug build and has no hot reload';
   if (options.hasOption(starterOption)) {
     return 'the command line names its own ($starterOption)';
+  }
+  if (options.hasOption('--local-engine')) {
+    return 'the engine of --local-engine has its own';
   }
   if (!reloadCompilerVersions.contains(dartVersion)) {
     return _noneFor(dartVersion);
@@ -79,26 +117,42 @@ class ReloadCompilerInfo {
   final String? dartVersion;
 }
 
-/// The starter of one project, in `<toolDir>/reload_compiler/`.
+/// The starter of one session, in `<toolDir>/reload_compiler/<process id>/`.
 class ReloadStarter {
   ReloadStarter._(this._dir);
 
   static const _folder = 'reload_compiler';
 
+  static const _marker = 'started';
+
   final String _dir;
 
-  /// The file for [starterOption].
-  String get path => '$_dir/starter.dart';
+  /// The file for [starterOption], as a URI: `dart` takes a `#`, `%` or `?` in a path for more than
+  /// a part of a name.
+  String get path => '${File('$_dir/starter.dart').absolute.uri}';
 
   /// Whether the stock tool has started the rules' compiler since [write].
-  bool get started => File('$_dir/started').existsSync();
+  bool get started => File('$_dir/$_marker').existsSync();
+
+  /// The files that say, each for one session of the project, that the stock tool has started the
+  /// rules' compiler.
+  static List<File> marks(String toolDir) {
+    final root = Directory('$toolDir/$_folder');
+    if (!root.existsSync()) return const <File>[];
+    return <File>[
+      for (final Directory session in root.listSync().whereType())
+        if (File('${session.path}/$_marker') case final File mark
+            when mark.existsSync())
+          mark,
+    ];
+  }
 
   /// Whether an earlier session of this project had the compiler for [dartVersion] and it is still
   /// there, so that Bazel has nothing to fetch or to compile, as a rule.
   static bool isBuilt(String toolDir, String dartVersion) {
     try {
       final written = jsonDecode(
-        File('$toolDir/$_folder/starter.json').readAsStringSync(),
+        File('$toolDir/$_folder/built.json').readAsStringSync(),
       ) as Map<String, Object?>;
       return written['dartVersion'] == dartVersion &&
           File(written['compiler']! as String).existsSync();
@@ -110,8 +164,8 @@ class ReloadStarter {
   /// Writes the starter of the compiler [info] for the stock SDK at [flutterRoot] into [toolDir].
   /// With [quiet] it does not say when it starts the stock compiler for a web device.
   ///
-  /// Returns the starter, or the reason why the compiler does not run here: it is started once,
-  /// without a program to compile.
+  /// Returns the starter, or the reason why the compiler does not run here: it is started once, as
+  /// the stock tool starts it, without a program to compile.
   static Future<({ReloadStarter? starter, StockReason? reason})> write({
     required ReloadCompilerInfo? info,
     required String flutterRoot,
@@ -119,120 +173,108 @@ class ReloadStarter {
     required Map<String, String> environment,
     required bool quiet,
   }) async {
+    ({ReloadStarter? starter, StockReason? reason}) stock(
+      String why, [
+      Failure? failure,
+    ]) => (starter: null, reason: (why: why, failure: failure));
     if (info == null) {
-      return (
-        starter: null,
-        reason: (
-          why:
-              'Bazel left out $reloadCompilerTarget, which builds the one of the rules',
-          failed: false,
-        ),
+      return stock(
+        'Bazel left out $reloadCompilerTarget, which builds the one of the rules',
       );
     }
     final String? built = info.path;
-    if (built == null) {
-      return (
-        starter: null,
-        reason: (why: _noneFor(info.dartVersion), failed: false),
-      );
-    }
+    if (built == null) return stock(_noneFor(info.dartVersion));
     final dartSdk = '$flutterRoot/bin/cache/dart-sdk';
     final String? stockVersion = stockDartVersion(flutterRoot);
     if (stockVersion != info.dartVersion) {
-      return (
-        starter: null,
-        reason: (
-          why:
-              'the one of the rules is for Dart ${info.dartVersion}, and the stock tool has '
-              'Dart ${stockVersion ?? '(unknown)'}',
-          failed: false,
-        ),
+      return stock(
+        'the one of the rules is for Dart ${info.dartVersion}, and the stock tool has '
+        'Dart ${stockVersion ?? '(unknown)'}',
       );
     }
-    final dir = '$toolDir/$_folder';
+    final root = Directory('$toolDir/$_folder');
+    ofEndedSessions(root, pid).forEach(_delete);
+    final starter = ReloadStarter._('${root.path}/$pid');
     try {
-      Directory(dir).createSync(recursive: true);
-      final String compiler = Platform.isWindows ? _copied(built, dir) : built;
-      final runtime =
-          '$dartSdk/bin/dartaotruntime${Platform.isWindows ? '.exe' : ''}';
-      final String? fault = await _fault(
-        runtime,
-        compiler,
+      Directory(starter._dir).createSync(recursive: true);
+      final exe = Platform.isWindows ? '.exe' : '';
+      File('${starter._dir}/starter.json').writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'quiet': quiet,
+          'runtime': '$dartSdk/bin/dartaotruntime$exe',
+          'compiler': Platform.isWindows ? _copied(built, starter._dir) : built,
+          'stock': '$dartSdk/bin/snapshots/frontend_server_aot.dart.snapshot',
+        }),
+      );
+      File('${starter._dir}/starter.dart').writeAsStringSync(starterSource);
+      final String? fault = await starter._fault(
+        '$dartSdk/bin/dart$exe',
         flutterRoot,
         environment,
       );
       if (fault != null) {
-        return (
-          starter: null,
-          reason: (why: 'the one of the rules $fault', failed: true),
-        );
+        starter.remove();
+        return stock('the one of the rules $fault', Failure.lasting);
       }
-      final starter = ReloadStarter._(dir);
-      final marker = File('$dir/started');
-      if (marker.existsSync()) marker.deleteSync();
-      File('$dir/starter.json').writeAsStringSync(
+      File('${starter._dir}/$_marker').deleteSync();
+      File('${root.path}/built.json').writeAsStringSync(
         jsonEncode(<String, Object?>{
           'dartVersion': stockVersion,
-          'quiet': quiet,
-          'runtime': runtime,
-          'compiler': compiler,
-          'stock': '$dartSdk/bin/snapshots/frontend_server_aot.dart.snapshot',
+          'compiler': built,
         }),
       );
-      File(starter.path).writeAsStringSync(starterSource);
       return (starter: starter, reason: null);
-    } on FileSystemException catch (e) {
-      return (
-        starter: null,
-        reason: (why: 'the one of the rules is not usable: $e', failed: true),
-      );
+    } on FileSystemException {
+      starter.remove();
+      rethrow;
     }
+  }
+
+  /// What is wrong with the compiler, started by [dart] through this starter; null when it runs and,
+  /// its input closed, ends without an error.
+  Future<String?> _fault(
+    String dart,
+    String flutterRoot,
+    Map<String, String> environment,
+  ) async {
+    final Process process;
+    try {
+      process = await Process.start(
+        dart,
+        <String>[path, '--sdk-root', flutterRoot],
+        environment: environment,
+        includeParentEnvironment: false,
+      );
+    } on ProcessException catch (e) {
+      return 'does not start: ${e.message}';
+    }
+    process.stdin.close().ignore();
+    final List<String> output = await Future.wait(<Future<String>>[
+      process.stderr.transform(const Utf8Decoder(allowMalformed: true)).join(),
+      process.stdout.transform(const Utf8Decoder(allowMalformed: true)).join(),
+    ]);
+    final int code = await process.exitCode;
+    if (code == 0 && started) return null;
+    final String said = output.join('\n').trim().split('\n').first;
+    return 'does not run here (exit code $code${said.isEmpty ? '' : ': $said'})';
+  }
+
+  /// Deletes the starter, when its session has ended.
+  void remove() => _delete(Directory(_dir));
+}
+
+void _delete(FileSystemEntity entity) {
+  try {
+    entity.deleteSync(recursive: true);
+  } on FileSystemException {
+    // A later session tries again: another one deletes it too, or Windows still has it open.
   }
 }
 
 /// Windows does not delete a file that a running program has open, so a session that ran Bazel's
 /// own file would stop the next build of it.
-String _copied(String built, String dir) {
-  final copy = File('$dir/compiler.aot');
-  final FileStat from = File(built).statSync();
-  final FileStat have = copy.statSync();
-  if (have.type == FileSystemEntityType.notFound ||
-      have.size != from.size ||
-      have.modified.isBefore(from.modified)) {
-    File(built).copySync(copy.path);
-  }
-  return copy.path;
-}
-
-/// What is wrong with [compiler], run by [runtime]; null when it starts and, its input closed,
-/// ends without an error.
-Future<String?> _fault(
-  String runtime,
-  String compiler,
-  String flutterRoot,
-  Map<String, String> environment,
-) async {
-  final Process process;
-  try {
-    process = await Process.start(
-      runtime,
-      <String>[compiler, '--sdk-root', flutterRoot],
-      environment: environment,
-      includeParentEnvironment: false,
-    );
-  } on ProcessException catch (e) {
-    return 'does not start: ${e.message}';
-  }
-  process.stdin.close().ignore();
-  final List<String> output = await Future.wait(<Future<String>>[
-    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).join(),
-    process.stdout.transform(const Utf8Decoder(allowMalformed: true)).join(),
-  ]);
-  final int code = await process.exitCode;
-  if (code == 0) return null;
-  final String said = output.join('\n').trim().split('\n').first;
-  return 'does not run here (exit code $code${said.isEmpty ? '' : ': $said'})';
-}
+String _copied(String built, String dir) =>
+    File(built).copySync('$dir/compiler.aot').path;
 
 /// The program the stock tool starts. It reads `starter.json` beside it.
 ///
@@ -267,7 +309,8 @@ Future<void> main(List<String> args) async {
   }
   final List<String> command = <String>[
     paths['runtime']! as String,
-    reason == null ? compiler : paths['stock']! as String,
+    // As a URI, like this file: the runtime decodes a `%` in a path.
+    '${Uri.file(reason == null ? compiler : paths['stock']! as String)}',
     ...args,
   ];
   if (!Platform.isWindows) become(command);

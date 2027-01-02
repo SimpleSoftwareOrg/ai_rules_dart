@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_dev/src/defines.dart';
 import 'package:flutter_dev/src/kernel_seed.dart';
+import 'package:path/path.dart' as p;
 
 export 'package:flutter_dev/src/kernel_seed.dart'
     show registrantLookupLibrary, seedUriMap, stockFileUri;
@@ -75,6 +76,49 @@ DateTime markBuildStart(String dir) {
   Directory(dir).createSync(recursive: true);
   final marker = File('$dir/build_start')..writeAsStringSync('$pid');
   return marker.lastModifiedSync();
+}
+
+/// A Dart source below `lib/` of the packages in [workspace] that [config] names, or [entry], that is
+/// not older than [buildStart]; null when there is none. Links lead to what Bazel generated.
+String? sourceSince(
+  DateTime buildStart, {
+  required Map<String, Object?> config,
+  required String workspace,
+  String? entry,
+}) {
+  bool changed(String path) =>
+      !FileSystemEntity.isLinkSync(path) &&
+      !File(path).statSync().modified.isBefore(buildStart);
+
+  if (entry != null && changed(entry)) {
+    return p.relative(entry, from: workspace);
+  }
+  for (final package in config['packages']! as List<Object?>) {
+    final Uri root = Uri.parse(
+      (package! as Map<String, Object?>)['rootUri']! as String,
+    );
+    if (!root.isScheme('file')) continue;
+    final String path = p.normalize(root.toFilePath());
+    if (path != p.normalize(workspace) && !p.isWithin(workspace, path)) {
+      continue;
+    }
+    final lib = Directory(p.join(path, 'lib'));
+    if (!lib.existsSync()) continue;
+    try {
+      for (final FileSystemEntity file in lib.listSync(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (file.path.endsWith('.dart') && changed(file.path)) {
+          return p.relative(file.path, from: workspace);
+        }
+      }
+    } on FileSystemException {
+      // A folder that somebody deletes at this moment is a change too.
+      return p.relative(lib.path, from: workspace);
+    }
+  }
+  return null;
 }
 
 /// Writes the seed of [kernel] to `<dir>/seed.dill`, or keeps the one there when it was written

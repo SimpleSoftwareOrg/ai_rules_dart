@@ -414,6 +414,7 @@ esac
         terminal: false,
         environment: Platform.environment,
         scratch: tmp.path,
+        tool: '/none',
       ).appTargets('//...', operatingSystem: os);
     }
 

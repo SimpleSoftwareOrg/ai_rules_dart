@@ -141,6 +141,9 @@ there. Its own options:
    `--machine` mode `app.started` is held back until the restart is done. The restart costs about
    one second on an Android emulator.
 
+   An app that starts from the seed gets this restart too when a Dart file changed after the build began, for example
+   while Bazel compiled: the app was built without that edit. A line names the file.
+
 ## The mode of the build
 
 A debug session builds without `-c`, as `bazel test` does. When the compilation mode changes between
@@ -189,8 +192,9 @@ requests, so hot reload, hot restart and the expressions of a debugger go throug
 
 - **The first session takes longer.** Once for each Dart version Bazel downloads the sources of the Dart SDK and
   compiles the compiler from them, after it has built the app; a line says so. Later sessions find it built, and a
-  disk or remote cache serves it too. Only `flutter_dev run` does this: `bazel build` and `bazel test` never fetch or
-  build it.
+  disk or remote cache serves it too. A version of the rules with another compiler builds it again, and so does a
+  session after `bazel clean`. Meanwhile other Bazel commands in the workspace wait, as for every build. Only
+  `flutter_dev run` does this: `bazel build` and `bazel test` never fetch or build it.
 - **A hot restart compiles the whole app**, as with the stock compiler, and gives the same result. If a hot reload ever
   shows something you do not expect, restart; if the restart shows something else, please report the edit.
 - **Errors in other files can come later.** While the file you edit has an error, a file that uses it may not be
@@ -212,20 +216,24 @@ one line says why:
 
 - `attach`: stock `flutter attach` has no option for another compile server;
 - a web device;
-- profile and release mode and `--no-hot`, where nothing is reloaded;
+- profile and release mode, `--no-hot`, `--no-resident`, and an app that is no debug build (`-c opt`, an Android app
+  with `variant = "release"`), where nothing is reloaded;
+- `--local-engine`, whose engine has its own;
 - a Dart version that the rules have no compiler for, or a stock tool with another Dart version than the rules
   (`--bazel-allow-version-mismatch`);
 - the stock tool's own `--frontend-server-starter-path`: your file is used.
 
-When the compiler cannot be fetched or built, or does not run on your machine, the session starts with the stock one and
-a line always says why. The app is built before, so it never fails for that reason. The next
-sessions of the project do not try again, because an attempt can take a minute or more, and say so in a line:
-`--bazel-reload-compiler=rules` tries again, and so does a new version of the rules or another `--bazel-arg`. The
-sources come from `github.com` and `pub.dev`, through Bazel's downloader, so its mirrors and `--distdir` apply.
+When the compiler cannot be fetched or built, or does not run on your machine, the session starts with the stock one
+and a line always says why. The app is built before, so it never fails for that reason. The next sessions of the
+project do not try again, because an attempt can take a minute or more, and say so in a line:
+`--bazel-reload-compiler=rules` tries again, and so does a new version of the rules, another `--bazel-arg`, a change
+of `.bazelrc`, or another proxy (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`). The sources come from `github.com` and
+`pub.dev`, through Bazel's downloader, so its mirrors and `--distdir` apply.
 
-`flutter_dev` writes `.dart_tool/flutter_dev/reload_compiler/`, with the small Dart file that the stock tool starts. On
-Linux and macOS that file's process becomes the compiler, so the session has no process more than with the stock one.
-On Windows a small Dart program stays beside the compiler until the session ends.
+`flutter_dev` writes `.dart_tool/flutter_dev/reload_compiler/<process id>/`, with the small Dart file that the stock
+tool starts, and deletes it when the session ends. On Linux and macOS that file's process becomes the compiler, so the
+session has no process more than with the stock one. On Windows a small Dart program stays beside the compiler until
+the session ends.
 
 ## What the stock tool writes into the project
 

@@ -219,17 +219,26 @@ void _deleteReadOnlyTree(Directory dir) {
 }
 
 void _removeEndedStages(Directory root, int own) {
-  if (!root.existsSync()) return;
-  for (final FileSystemEntity e in root.listSync(followLinks: false)) {
-    final int? session = int.tryParse(p.basename(e.path));
-    if (e is! Directory || session == null || session == own) continue;
-    if (_isRunning(session)) continue;
+  for (final FileSystemEntity e in ofEndedSessions(root, own)) {
+    if (e is! Directory) continue;
     try {
       _removeStage(e);
     } on FileSystemException {
       // Removed by another session meanwhile, or its app still runs: a later run tries again.
     }
   }
+}
+
+/// What ended sessions left in [root], where the name of an entry, without its extension, is the
+/// process id of its session. [own] is this session's.
+List<FileSystemEntity> ofEndedSessions(Directory root, int own) {
+  if (!root.existsSync()) return const <FileSystemEntity>[];
+  return <FileSystemEntity>[
+    for (final FileSystemEntity e in root.listSync(followLinks: false))
+      if (int.tryParse(p.basenameWithoutExtension(e.path))
+          case final int session when session != own && !_isRunning(session))
+        e,
+  ];
 }
 
 bool _isRunning(int session) {

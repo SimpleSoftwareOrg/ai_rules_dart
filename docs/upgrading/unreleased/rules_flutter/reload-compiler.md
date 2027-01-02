@@ -1,8 +1,8 @@
 ### `flutter_dev run` uses the rules' own reload compiler
 
 **Who is affected:** everybody who starts debug sessions with `flutter_dev run` and a Flutter release with Dart 3.13
-(3.47). Nothing changes on a web device, in profile and release mode, with `--no-hot`, for `flutter_dev attach`, and
-with other Dart versions. `bazel build` and `bazel test` do not use, fetch or build the compiler.
+(3.47). Nothing changes on a web device, in profile and release mode, with `--no-hot`, `--no-resident` or
+`--local-engine`, for `flutter_dev attach`, and with other Dart versions. `bazel build` and `bazel test` do not use, fetch or build the compiler.
 
 **Before / after:** at a hot reload the compile server of the stock `flutter` tool compiles every library that imports a
 changed one, directly or through others. The compiler of the rules is made from the same Dart sources and compiles only
@@ -10,7 +10,8 @@ what the edit can change, so a reload after an edit of a file that many others u
 compiles the whole app as before.
 
 The first session with a Dart version takes longer: Bazel fetches the sources of the Dart SDK and compiles the
-compiler, after it has built the app. A line says so. Later sessions find it built. If it cannot be fetched or built,
+compiler, after it has built the app; other Bazel commands in the workspace wait meanwhile. A line says so. Later
+sessions find it built, until a version of the rules changes the compiler or `bazel clean`. If it cannot be fetched or built,
 the session starts with the stock compile server, and a line says why. The next ones do so too, until
 `--bazel-reload-compiler=rules` tries again.
 

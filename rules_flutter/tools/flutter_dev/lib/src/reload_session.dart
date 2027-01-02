@@ -9,7 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_dev/src/agent_e2e.dart';
-import 'package:flutter_dev/src/reload_compiler.dart' show stockDartVersion;
+import 'package:flutter_dev/src/reload_compiler.dart';
 import 'package:flutter_dev/src/reload_compiler_versions.dart';
 import 'package:path/path.dart' as p;
 
@@ -411,8 +411,12 @@ List<String> _differences(String what, List<String> stock, List<String> rules) {
 
 /// Runs the session of [options] with both compile servers; the exit code is 0 when they are alike
 /// and each step did what it says.
+///
+/// Without a compiler for the Dart version there is nothing to compare: an error, unless
+/// [mayHaveNone].
 Future<int> runReloadSession(
   AgentE2eOptions options, {
+  required bool mayHaveNone,
   required Map<String, String> environment,
   required StringSink out,
   required StringSink err,
@@ -427,7 +431,7 @@ Future<int> runReloadSession(
     err.writeln(
       'reload_session: the rules have no reload compiler for Dart $dartVersion: nothing to compare.',
     );
-    return 0;
+    return mayHaveNone ? 0 : 1;
   }
   final report = AgentE2eReport();
   final Directory copy = prepareTempWorkspace(
@@ -519,10 +523,11 @@ Future<List<StepResult>> _session(
   if (extra.existsSync()) extra.deleteSync();
   sources.forEach((String path, String text) => _write(workDir, path, text));
   // What the starter writes when the stock tool has started the compiler of the rules.
-  final marker = File(
-    p.join(workDir, '.dart_tool', 'flutter_dev', 'reload_compiler', 'started'),
-  );
-  if (marker.existsSync()) marker.deleteSync();
+  List<File> marks() =>
+      ReloadStarter.marks(p.join(workDir, '.dart_tool', 'flutter_dev'));
+  for (final File left in marks()) {
+    left.deleteSync();
+  }
 
   final int run = command.indexOf('run');
   final AppSession app = await AppSession.start(
@@ -552,10 +557,11 @@ Future<List<StepResult>> _session(
     results.add(
       await _seen(app, report, compiler, workDir, (code: 0, message: '')),
     );
+    final bool ours = marks().isNotEmpty;
     check(
       'compile server',
-      marker.existsSync() == (compiler == 'rules'),
-      'the compiler of the rules ${marker.existsSync() ? 'runs' : 'does not run'}',
+      ours == (compiler == 'rules'),
+      'the compiler of the rules ${ours ? 'runs' : 'does not run'}',
     );
     for (final Step step in reloadSteps) {
       files = edited(files, step);

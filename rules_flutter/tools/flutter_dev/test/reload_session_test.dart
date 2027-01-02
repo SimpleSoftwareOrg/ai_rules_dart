@@ -1,4 +1,7 @@
 // The steps of the session that compares the two compile servers, and how it compares them.
+import 'dart:io';
+
+import 'package:flutter_dev/src/agent_e2e.dart' show AgentE2eOptions;
 import 'package:flutter_dev/src/reload_session.dart';
 import 'package:test/test.dart';
 
@@ -20,6 +23,37 @@ void main() {
     }
     expect(reloadSteps.length, greaterThan(50));
   });
+
+  test(
+    'without a compiler for the Dart version it fails, unless that is allowed',
+    () async {
+      final Directory tmp = Directory.systemTemp.createTempSync(
+        'reload_session',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final flutter = '${tmp.path}/bin/flutter';
+      File(flutter).createSync(recursive: true);
+      File('${tmp.path}/bin/cache/dart-sdk/version')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('3.12.9\n');
+      for (final mayHaveNone in <bool>[false, true]) {
+        final err = StringBuffer();
+        final int code = await runReloadSession(
+          AgentE2eOptions.parse(
+            <String>['--device=linux', '--target=//:app', '--flutter=$flutter'],
+            environment: const <String, String>{},
+            currentDirectory: tmp.path,
+          ),
+          mayHaveNone: mayHaveNone,
+          environment: const <String, String>{},
+          out: err,
+          err: err,
+        );
+        expect(code, mayHaveNone ? 0 : 1);
+        expect('$err', contains('no reload compiler for Dart 3.12.9'));
+      }
+    },
+  );
 
   test('the panel takes the place of the temporary folder', () {
     const main = r'''

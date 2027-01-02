@@ -46,6 +46,11 @@ void main() {
     expect(o.command, 'attach');
     expect(o.globalArgs, <String>['-v', '--suppress-analytics']);
     expect(o.commandArgs, <String>['--debug-url=http://x']);
+    expect(
+      Options.parse(<String>['--local-engine=x', 'run'])
+          .hasOption('--local-engine'),
+      isTrue,
+    );
   });
 
   test('device ids in each spelling, and the web devices', () {

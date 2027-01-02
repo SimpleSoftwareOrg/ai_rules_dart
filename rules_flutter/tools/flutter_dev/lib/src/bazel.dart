@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_dev/src/defines.dart';
+import 'package:flutter_dev/src/desktop_launch.dart' show ofEndedSessions;
 import 'package:flutter_dev/src/options.dart';
 import 'package:flutter_dev/src/repo_name.dart';
 import 'package:flutter_dev/src/seed.dart';
@@ -63,6 +64,7 @@ class Bazel {
     required this.terminal,
     required this.environment,
     required this.scratch,
+    required this.tool,
     this.androidAbi,
     this.mayBeIphone = true,
   });
@@ -73,8 +75,11 @@ class Bazel {
   /// The environment Bazel runs in: this tool's own.
   final Map<String, String> environment;
 
-  /// A directory of the tool's own, for the build event file.
+  /// A directory of the tool's own, for the build event files.
   final String scratch;
+
+  /// This tool's executable: one built again can have other answers than it remembered.
+  final String tool;
 
   /// The workspace directory Bazel runs in.
   final String workspace;
@@ -106,6 +111,14 @@ class Bazel {
     Mode.release => Future.value(const <String>['-c', 'opt']),
   };
 
+  /// What an answer of Bazel depends on that this tool remembers for later sessions: the arguments,
+  /// `.bazelrc` and this tool.
+  List<Object> get setup => <Object>[
+    ...extraArgs,
+    for (final f in <File>[File(tool), File('$workspace/.bazelrc')])
+      if (f.existsSync()) '${f.lastModifiedSync()}',
+  ];
+
   Future<List<String>> _debugArgs() async {
     final abi = <String>[
       if (androidAbi != null) '$androidAbisFlag=$androidAbi',
@@ -116,16 +129,7 @@ class Bazel {
     // `.bazelrc` and this tool are the same: to ask without `-c` before each session would throw the
     // analysis away twice. Stale, it only costs a `-c dbg` that is not needed.
     final mark = File('$scratch/needs_dbg');
-    final String key = jsonEncode(<Object>[
-      mayBeIphone,
-      ...abi,
-      ...extraArgs,
-      for (final f in <File>[
-        File(Platform.resolvedExecutable),
-        File('$workspace/.bazelrc'),
-      ])
-        if (f.existsSync()) '${f.lastModifiedSync()}',
-    ]);
+    final String key = jsonEncode(<Object>[mayBeIphone, ...abi, ...setup]);
     final List<String> known = mark.existsSync()
         ? utf8.decode(mark.readAsBytesSync(), allowMalformed: true).split('\n')
         : const <String>[];
@@ -182,11 +186,20 @@ class Bazel {
     List<String>? mode,
     Map<String, String>? leftOut,
   }) async {
-    Directory(scratch).createSync(recursive: true);
     final List<String> chosen = mode ?? await modeArgs;
     // In a debug session last: `-c dbg` wins over a `--config` that says otherwise.
     final last = this.mode == Mode.debug;
-    final events = File('$scratch/build_events.json');
+    // One for each process: a second session of the project builds at the same time.
+    final folder = Directory('$scratch/build_events')
+      ..createSync(recursive: true);
+    for (final FileSystemEntity left in ofEndedSessions(folder, pid)) {
+      try {
+        left.deleteSync();
+      } on FileSystemException {
+        // Another session deletes it too.
+      }
+    }
+    final events = File('${folder.path}/$pid.json');
     try {
       final args = <String>[
         'build',

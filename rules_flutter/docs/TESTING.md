@@ -148,6 +148,8 @@ copy of the project and runs the session twice, with `--bazel-reload-compiler=st
 reloads and restarts (bodies, members, signatures, class headers, constants, errors and their fixes, a reload that the VM
 rejects). After each one the widget inspector's tree and four expressions evaluated by the debugger must be the same in
 both. It runs on Linux after `agent_e2e` in `dev-loop-linux` and in the nightly, and in the nightly's iOS and macOS jobs.
+It fails when the rules have no compiler for the stock tool's Dart version; `--may-have-no-compiler` allows that, for the
+newest Flutter.
 
 ## 3. E2E workspaces (automated)
 

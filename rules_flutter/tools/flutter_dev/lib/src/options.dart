@@ -243,9 +243,12 @@ class Options {
   bool get web =>
       const <String>{'chrome', 'edge', 'web-server'}.contains(deviceId);
 
-  /// Whether the stock arguments name an option (`--pid-file`, `--pid-file=x`).
-  bool hasOption(String name) =>
-      commandArgs.any((String a) => a == name || a.startsWith('$name='));
+  /// Whether the stock arguments, before or after the command, name an option (`--pid-file`,
+  /// `--pid-file=x`).
+  bool hasOption(String name) => <String>[
+    ...globalArgs,
+    ...commandArgs,
+  ].any((String a) => a == name || a.startsWith('$name='));
 }
 
 /// The help text.

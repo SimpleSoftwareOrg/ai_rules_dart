@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_dev/src/seed.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'kernel_fixture.dart';
@@ -214,6 +215,59 @@ void main() {
     final edited = File('${tmp.path}/edited.dart')..writeAsStringSync('');
     edited.setLastModifiedSync(start.add(const Duration(seconds: 1)));
     expect(edited.lastModifiedSync().isBefore(start), isFalse);
+  });
+
+  test('sourceSince: a source of the workspace that is not older, no link, no other file', () {
+    final Directory tmp = Directory.systemTemp.createTempSync('since_test');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final ws = '${tmp.path}/ws';
+    final config = <String, Object?>{
+      'packages': <Object?>[
+        for (final root in <String>[ws, '$ws/packages/a', '${tmp.path}/ob/b'])
+          <String, Object?>{
+            'name': root,
+            'rootUri': '${Uri.directory(root)}',
+            'packageUri': 'lib/',
+          },
+        <String, Object?>{'name': 'c', 'rootUri': 'org-dartlang-app:///c'},
+      ],
+    };
+    final start = DateTime.utc(2026, 6);
+    File write(String path, DateTime time) => File('${tmp.path}/$path')
+      ..createSync(recursive: true)
+      ..setLastModifiedSync(time);
+    String? since() => sourceSince(
+      start,
+      config: config,
+      workspace: ws,
+      entry: '$ws/bin/main.dart',
+    );
+
+    const second = Duration(seconds: 1);
+    for (final path in <String>[
+      'ws/lib/a.dart',
+      'ws/packages/a/lib/src/b.dart',
+      'ws/bin/main.dart',
+    ]) {
+      write(path, start.subtract(second));
+    }
+    write('ws/lib/a.txt', start.add(second));
+    write('ws/test/a_test.dart', start.add(second));
+    write('ob/b/lib/b.dart', start.add(second));
+    if (!Platform.isWindows) {
+      Link('$ws/lib/generated.dart').createSync('${tmp.path}/ob/b/lib/b.dart');
+    }
+    expect(since(), isNull);
+
+    for (final path in <String>[
+      'lib/a.dart',
+      'packages/a/lib/src/b.dart',
+      'bin/main.dart',
+    ]) {
+      final File file = write('ws/$path', start);
+      expect(since(), p.normalize(path));
+      file.setLastModifiedSync(start.subtract(second));
+    }
   });
 
   group('writeSeed', () {

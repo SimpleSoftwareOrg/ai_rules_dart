@@ -45,32 +45,36 @@ Future<void> main(List<String> args) async {
 
 void main() {
   late Directory tmp;
+  late String dir;
   late ServerSocket listener;
   late StreamIterator<Socket> connections;
   final String dart = Platform.resolvedExecutable;
 
   void describe({required bool quiet}) =>
-      File('${tmp.path}/starter.json').writeAsStringSync(
+      File('$dir/starter.json').writeAsStringSync(
         jsonEncode(<String, Object?>{
           'quiet': quiet,
           'runtime': dart,
-          'compiler': '${tmp.path}/compiler.dart',
-          'stock': '${tmp.path}/stock.dart',
+          'compiler': '$dir/compiler.dart',
+          'stock': '$dir/stock.dart',
         }),
       );
 
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('reload starter é');
+    // A project may lie in such a folder.
+    dir = '${tmp.path}/a #1%20b${Platform.isWindows ? '' : '?c'}';
+    Directory(dir).createSync();
     listener = await ServerSocket.bind('127.0.0.1', 0);
     connections = StreamIterator<Socket>(listener);
     for (final (String name, String source) in <(String, String)>[
       ('compiler.dart', _compiler),
       ('stock.dart', _compiler),
-      ('tool.dart', _tool),
       ('starter.dart', starterSource),
     ]) {
-      File('${tmp.path}/$name').writeAsStringSync(source);
+      File('$dir/$name').writeAsStringSync(source);
     }
+    File('${tmp.path}/tool.dart').writeAsStringSync(_tool);
     describe(quiet: false);
   });
   tearDown(() async {
@@ -99,7 +103,7 @@ void main() {
   }
 
   List<String> starter(List<String> args) => <String>[
-    '${tmp.path}/starter.dart',
+    '${Uri.file('$dir/starter.dart')}',
     ...args,
     '${listener.port}',
   ];
@@ -112,7 +116,7 @@ void main() {
     final _Started c = await next();
     expect(c.name, 'compiler.dart');
     expect(c.args, <String>[...args, '${listener.port}']);
-    expect(File('${tmp.path}/started').existsSync(), isTrue);
+    expect(File('$dir/started').existsSync(), isTrue);
     p.stdin.writeln('compile x');
     p.stdin.writeln('err a warning');
     p.stdin.writeln('quit 42');
@@ -121,6 +125,61 @@ void main() {
     expect((await out).trim(), 'got compile x');
     expect((await err).trim(), 'a warning');
   });
+
+  test(
+    'through a batch file, as `flutter.bat` is one',
+    () async {
+      final bat = File('${tmp.path}/tool.bat')
+        ..writeAsStringSync(
+          '@ECHO off\r\nSETLOCAL ENABLEDELAYEDEXPANSION\r\n'
+          '"$dart" %* & "%COMSPEC%" /c exit !ERRORLEVEL!\r\n',
+        );
+      final Process p = await Process.start(bat.path, starter(<String>[]));
+      unawaited(p.stdout.drain<void>());
+      expect((await next()).name, 'compiler.dart');
+      await p.stdin.close();
+      expect(await p.exitCode, 0);
+    },
+    testOn: 'windows',
+  );
+
+  test(
+    'write: in a folder with such a name too, the stock tool can start what it gets',
+    () async {
+      final dartSdk = '${tmp.path}/sdk/bin/cache/dart-sdk';
+      for (final name in <String>['dart', 'dartaotruntime']) {
+        final file = File('$dartSdk/bin/$name')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('#!/bin/sh\nexec "$dart" "\$@"\n');
+        Process.runSync('chmod', <String>['+x', file.path]);
+      }
+      File('$dartSdk/version').writeAsStringSync('3.13.1');
+      final compiler = File('$dir/ends.dart')
+        ..writeAsStringSync('void main(List<String> args) {}');
+      final ({StockReason? reason, ReloadStarter? starter}) written =
+          await ReloadStarter.write(
+            info: ReloadCompilerInfo(
+              path: compiler.path,
+              dartVersion: '3.13.1',
+            ),
+            flutterRoot: '${tmp.path}/sdk',
+            toolDir: dir,
+            environment: Platform.environment,
+            quiet: true,
+          );
+      expect(written.reason, isNull);
+      final ReloadStarter starter = written.starter!;
+      expect(starter.started, isFalse);
+      expect(ReloadStarter.marks(dir), isEmpty);
+      final ProcessResult run = await Process.run(dart, <String>[starter.path]);
+      expect(run.exitCode, 0, reason: '${run.stderr}');
+      expect(starter.started, isTrue);
+      expect(ReloadStarter.marks(dir), hasLength(1));
+      starter.remove();
+      expect(ReloadStarter.marks(dir), isEmpty);
+    },
+    testOn: '!windows',
+  );
 
   test('the end of its input ends the compiler', () async {
     final Process p = await Process.start(dart, starter(<String>[]));
@@ -166,7 +225,7 @@ void main() {
       expect(c.args, <String>[...args, '${listener.port}']);
       await p.stdin.close();
       expect(await p.exitCode, 0);
-      expect(File('${tmp.path}/started').existsSync(), isFalse);
+      expect(File('$dir/started').existsSync(), isFalse);
       return (await err).trim();
     }
 
@@ -176,10 +235,10 @@ void main() {
     );
     describe(quiet: true);
     expect(await said(<String>['--target=dartdevc']), isEmpty);
-    File('${tmp.path}/compiler.dart').deleteSync();
+    File('$dir/compiler.dart').deleteSync();
     expect(
       await said(<String>['--target=flutter']),
-      'flutter_dev: the stock compile server is used: ${tmp.path}/compiler.dart is gone.',
+      'flutter_dev: the stock compile server is used: $dir/compiler.dart is gone.',
     );
   });
 }

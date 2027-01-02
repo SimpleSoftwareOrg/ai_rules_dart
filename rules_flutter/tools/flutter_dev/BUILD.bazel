@@ -133,6 +133,7 @@ _KERNEL_TESTS = [
         "desktop_launch_test",
         "entry_test",
         "flutter_dev_test",
+        "seed_test",
     ] else []),
 ) for name in [
     "agent_e2e_test",
