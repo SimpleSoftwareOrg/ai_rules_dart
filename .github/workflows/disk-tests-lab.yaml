@@ -12,11 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: released, flags: ""}
-          - {name: shared-assets, flags: "--@rules_flutter//flutter:test_assets=//:test_assets"}
-          - {name: no-part, flags: "--@rules_flutter//flutter:flutter_test_part=false"}
-          - {name: no-snapshot, flags: "--@rules_flutter//flutter:test_snapshot=false"}
-          - {name: from-cache, flags: "--disk_cache=/tmp/dc", again: "yes"}
+          - {name: chain, modules: 30, shape: chain, flags: "--@rules_flutter//flutter:test_assets=//:test_assets"}
+          - {name: wide, modules: 60, shape: wide, flags: "--@rules_flutter//flutter:test_assets=//:test_assets"}
+          - {name: wide-no-part, modules: 60, shape: wide, flags: "--@rules_flutter//flutter:test_assets=//:test_assets --@rules_flutter//flutter:flutter_test_part=false"}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
@@ -34,7 +32,7 @@ jobs:
           R=https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download
           curl -sSfL $R/rules_flutter-v1.19.0/rules_flutter-v1.19.0.tar.gz | tar xz
           curl -sSfL $R/rules_dart-v1.20.0/rules_dart-v1.20.0.tar.gz | tar xz
-          python3 "$GITHUB_WORKSPACE/lab/gen.py" ws 30 "$GITHUB_WORKSPACE/rules_flutter/e2e/shared_test_part"
+          python3 "$GITHUB_WORKSPACE/lab/gen.py" ws ${{ matrix.modules }} "$GITHUB_WORKSPACE/rules_flutter/e2e/shared_test_part" ${{ matrix.shape }}
           cat > ws/MODULE.bazel <<X
           module(name = "trial")
           bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
@@ -60,13 +58,12 @@ jobs:
         if: always()
         run: |
           python3 lab/count.py "$RUNNER_TEMP/ob"
+          (cd "$RUNNER_TEMP/ob/execroot/_main/bazel-out/k8-fastbuild/bin" && tar czf "$RUNNER_TEMP/kmods.tgz" $(find . -name "*.kmod" -type d -not -name "*.flavour") $(find . -name "*.flutter_base.keys" -o -name "*.part.keys"))
           echo; python3 lab/sim.py "$RUNNER_TEMP/ob"
           B="$RUNNER_TEMP/ob/execroot/_main/bazel-out/k8-fastbuild/bin"; python3 lab/dill.py "$(ls -S "$B"/modules/*/*_test.dill | head -1)" "$(ls -S "$B"/modules/*/*.part.dill | head -1)"
       - uses: actions/upload-artifact@v7
-        if: matrix.name == 'released'
+        if: always() && matrix.name != 'wide-no-part'
         with:
-          name: index
+          name: kmods-${{ matrix.name }}
           retention-days: 2
-          path: |
-            ${{ runner.temp }}/ob/execroot/_main/bazel-out/k8-fastbuild/bin/**/*.kmod/index.json
-            ${{ runner.temp }}/ob/execroot/_main/bazel-out/k8-fastbuild/bin/external/*flutter_test/*.flutter_base.keys
+          path: ${{ runner.temp }}/kmods.tgz

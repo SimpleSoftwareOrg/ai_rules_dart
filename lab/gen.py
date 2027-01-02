@@ -1,6 +1,6 @@
 import os,random,shutil,sys
 W=sys.argv[1]; N=int(sys.argv[2]); random.seed(7)
-E=sys.argv[3]+'/'
+E=sys.argv[3]+'/'; WIDE=len(sys.argv)>4 and sys.argv[4]=='wide'
 def w(p,t):
     p=os.path.join(W,p); os.makedirs(os.path.dirname(p),exist_ok=True); open(p,'w').write(t)
 SZ=[12,40,76,130]
@@ -18,7 +18,7 @@ def src(m,i,n,deps):
     s.append("  @override\n  Widget build(BuildContext context) => SingleChildScrollView(child: Column(children: <Widget>[part0(context, 1), Text(label), Text('${below.length}')]));\n}")
     return '\n'.join(s)+'\n'
 for m in range(N):
-    n=SZ[m%4]; deps=sorted({d for d in (m-1,m-2,m-5) if d>=0})
+    n=SZ[m%4]; deps=sorted(random.sample(range(N//3 if m<2*N//3 else 2*N//3),min(8,N//3))) if WIDE and m>=N//3 else [] if WIDE else sorted({d for d in (m-1,m-2,m-5) if d>=0})
     for i in range(n): w(f'modules/m{m:02}/lib/f{i}.dart',src(m,i,n,deps))
     hub='"@deps//:flutter", "@deps//:cupertino_icons", "@deps//:flutter_localized_locales"'
     dl=', '.join(f'"//modules/m{d:02}"' for d in deps)

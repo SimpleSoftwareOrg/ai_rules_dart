@@ -6,9 +6,10 @@ for idx in glob.glob(B+'/**/*.kmod/index.json',recursive=True):
     d=os.path.dirname(idx)
     if '.flavour/' in d or 'flutter_entry' in d: continue
     mods[d]=json.load(open(idx))['sccs']
+def ln(d,s): return s['length'] if 'length' in s else os.path.getsize(d+'/'+s['dill'])
 def add(d,sccs):
     for s in sccs:
-        k=(d,s['dill']); K[k]=(s['length'],s['imports'],s['defines'])
+        k=(d,s['dill']); K[k]=(ln(d,s),s['imports'],s['defines'])
         for u in s['defines']: owner.setdefault(u,k)
 for d,s in mods.items(): add(d,s)
 basekeys=set(); 
@@ -29,7 +30,7 @@ tests={}
 for idx in glob.glob(B+'/**/*.flutter_entry.kmod/index.json',recursive=True):
     sc=json.load(open(idx))['sccs']; n=os.path.dirname(idx)
     im=[u for s in sc for u in s['imports']]
-    tests[n]=(sum(s['length'] for s in sc),reach([owner[u] for u in im if u in owner]))
+    tests[n]=(sum(ln(n,s) for s in sc),reach([owner[u] for u in im if u in owner]))
 print(len(mods),'modules',len(tests),'tests; framework base',sum(os.path.getsize(f) for f in glob.glob(B+'/external/*flutter_test/*.flutter_base.dill'))/1e6,'MB')
 mb=lambda x: round(x/1e6,1)
 ent=sum(e for e,_ in tests.values()); print('entries',mb(ent),'| everything a test reaches beyond the framework, mean',mb(sum(size(r) for _,r in tests.values())/max(1,len(tests))),'max',mb(max((size(r) for _,r in tests.values()),default=0)))
