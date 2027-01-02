@@ -830,6 +830,7 @@ void main() {
     Future<int> run(
       void Function(WebSocket page, int channel) onRun, {
       bool skip = false,
+      bool allSkippedPasses = true,
     }) async {
       WebSocket? page;
       final closed = Completer<int>();
@@ -876,6 +877,7 @@ void main() {
             xmlOutput: xml.path,
             bazelTestTimeout: '60',
             runnerName: 'flutter_web_test',
+            allSkippedPasses: allSkippedPasses,
           ),
         );
       } finally {
@@ -886,6 +888,10 @@ void main() {
     test('passes when each of its tests is skipped', () async {
       expect(await run((_, _) => fail('ran'), skip: true), 0);
       expect(xml.readAsStringSync(), contains('<skipped'));
+      expect(
+        await run((_, _) => fail('ran'), skip: true, allSkippedPasses: false),
+        1,
+      );
     });
 
     test('puts what the browser logs as an error beside the test', () async {

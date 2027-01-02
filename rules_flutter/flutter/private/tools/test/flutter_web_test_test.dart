@@ -128,6 +128,12 @@ void main() {
       );
     });
 
+    test('refuses an address that is no text, and serves on', () async {
+      expect((await get('/%ff')).$1, 400);
+      expect((await get('/%zz')).$1, 404);
+      expect(await get('/test.dart.js'), (200, 'page.js'));
+    });
+
     test('has nothing else', () async {
       for (final path in [
         '/test/assets/FontManifest.json',

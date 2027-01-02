@@ -71,9 +71,21 @@ class WebTestSite {
     return file == null ? null : File(file);
   }
 
-  /// Answers a request of one of the pages.
+  /// Answers a request of one of the pages. One that cannot be read or
+  /// answered gets an error, and the run goes on.
   Future<void> serve(HttpRequest request) async {
-    final String path = Uri.decodeComponent(request.uri.path);
+    try {
+      await _answer(request, Uri.decodeComponent(request.uri.path));
+    } on FormatException {
+      // The path's bytes are no UTF-8.
+      request.response.statusCode = HttpStatus.badRequest;
+      await request.response.close();
+    } on FileSystemException {
+      await serveInternalError(request.response);
+    }
+  }
+
+  Future<void> _answer(HttpRequest request, String path) async {
     if (path == '/' || path == _pageUrl) {
       final String page = path == '/'
           ? webTestHostPage(_pageUrl)

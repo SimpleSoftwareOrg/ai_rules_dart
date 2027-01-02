@@ -106,6 +106,7 @@ void main(List<String> args) async {
       runnerName: platform == webTestPlatform
           ? 'flutter_web_test'
           : _integrationTest,
+      allSkippedPasses: platform == webTestPlatform,
     ),
   );
 }
@@ -888,6 +889,7 @@ class IntegrationSuiteRun {
     required this.bazelTestTimeout,
     this.dialBackBound = const Duration(seconds: 45),
     this.runnerName = _integrationTest,
+    this.allSkippedPasses = false,
   });
 
   /// Target launcher (web, Linux desktop or Android emulator) the suite
@@ -918,6 +920,9 @@ class IntegrationSuiteRun {
 
   /// The rule that the messages name.
   final String runnerName;
+
+  /// Whether a suite whose tests are all skipped passes, as in stock.
+  final bool allSkippedPasses;
 }
 
 /// Runs the integration test suite end-to-end using [run.launcher].
@@ -939,6 +944,7 @@ Future<int> runIntegrationSuite(
     dialBackBound: run.dialBackBound,
     harnessToken: harnessToken ?? generateHarnessToken(),
     runnerName: run.runnerName,
+    allSkippedPasses: run.allSkippedPasses,
   );
   try {
     return await harness.run(
@@ -957,6 +963,7 @@ Future<int> runIntegrationSuite(
 class _IntegrationHarness {
   _IntegrationHarness({
     required this.runnerName,
+    required this.allSkippedPasses,
     required HttpServer server,
     required PlatformLauncher launcher,
     required Duration dialBackBound,
@@ -968,6 +975,9 @@ class _IntegrationHarness {
 
   /// The rule that the messages name.
   final String runnerName;
+
+  /// Whether a suite whose tests are all skipped passes.
+  final bool allSkippedPasses;
 
   final HttpServer _server;
   final PlatformLauncher _launcher;
@@ -1228,7 +1238,11 @@ class _IntegrationHarness {
     final int? dialBackExit = await _settleTargetDialBack(processLogs);
     if (dialBackExit != null) return dialBackExit;
 
-    final results = _Results(runnerName, testPath);
+    final results = _Results(
+      runnerName,
+      testPath,
+      allSkippedPasses: allSkippedPasses,
+    );
     final suiteReady = Completer<Map<String, dynamic>?>();
 
     _inbound[0] = (data) => _onSuiteChannel(
@@ -1617,13 +1631,16 @@ bool integrationRunFailed({
 }) => failed > 0 || suiteError || (!emptySelection && passed + failed == 0);
 
 class _Results implements TestResultSink {
-  _Results(this.runnerName, this.testPath);
+  _Results(this.runnerName, this.testPath, {this.allSkippedPasses = false});
 
   /// The rule that the messages name.
   final String runnerName;
 
   /// The test file, or the target of several.
   final String testPath;
+
+  /// Whether a run whose tests are all skipped passes.
+  final bool allSkippedPasses;
 
   int passed = 0;
   int failed = 0;
@@ -1695,9 +1712,7 @@ class _Results implements TestResultSink {
     passed: passed,
     failed: failed,
     suiteError: _suiteError,
-    // Stock passes a file whose tests are all skipped.
-    emptySelection:
-        _emptySelection || (runnerName == 'flutter_web_test' && skipped > 0),
+    emptySelection: _emptySelection || (allSkippedPasses && skipped > 0),
   );
 
   String summary() => summarizeTestResults(
