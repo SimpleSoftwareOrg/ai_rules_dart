@@ -13699,6 +13699,13 @@ int fn0() => 0;
   });
 
   group('a module compiled in advance', () {
+    // For the web: JavaScript, always built behind a transition.
+    var web = false;
+    var moved = false;
+    var language = '';
+    var defines = const <String>[];
+    String home() => web || moved ? 'k8-fastbuild-ST-1' : 'k8-fastbuild';
+
     // The library package `pk`: a part, a ring, a dependency `dep` and a
     // library the VM target leaves out.
     void writePackages(Directory ws) {
@@ -13725,7 +13732,7 @@ class A {
         'use/lib/use.dart',
         "import 'package:pk/a.dart';\n\nint use() => A().run(3);\n",
       );
-      File(_platform).copySync('${ws.path}/platform.dill');
+      File(web ? _webPlatform : _platform).copySync('${ws.path}/platform.dill');
       _ws = before;
     }
 
@@ -13734,18 +13741,24 @@ class A {
     /// The request of the one shape for the package [name], in [config].
     List<String> args(
       String name, {
-      String config = 'k8-fastbuild',
+      String? config,
       List<String> deps = const [],
       bool shared = false,
     }) {
+      config ??= home();
+      final int transition = config.indexOf('-ST-');
+      final String suffix = transition < 0 ? '' : config.substring(transition);
       final out = '${bin(config)}/$name';
       final List<String> records = [
-        for (final String package in [name, ...deps]) '$package|$package|',
+        for (final String package in [name, ...deps])
+          '$package|$package|$language',
       ];
       _write(
         '$out.closure',
         [
-          for (final String dep in deps) '--input-kmod\n=|bin|$dep.koutline',
+          for (final String dep in deps)
+            '--input-kmod\n=$suffix|bin|$dep.koutline',
+          for (final define in defines) '-D$define',
           '',
         ].join('\n').trimRight(),
       );
@@ -13757,7 +13770,7 @@ class A {
       ]..sort();
       return [
         '--target',
-        'vm',
+        if (web) 'dartdevc' else 'vm',
         '--dart-sdk-summary',
         'platform.dill',
         '--packages-file',
@@ -13768,6 +13781,7 @@ class A {
         '--multi-root-scheme',
         'org-dartlang-root',
         '--check-env-keys',
+        for (final define in defines) ...['--env-key', define.split('=').first],
         '--target-label',
         '//$name',
         '--closure-file',
@@ -13792,7 +13806,7 @@ class A {
         '$out.unused',
         if (shared) ...[
           '--track-widget-creation',
-          '--output-texts', '$out.texts',
+          if (!web) ...['--output-texts', '$out.texts'],
           '--output-env-record', '$out.env', //
         ],
       ];
@@ -13821,10 +13835,10 @@ class A {
             add(request[i]);
             final List<String> lines = _text(request[i]).split('\n');
             for (final line in lines) {
-              if (!line.startsWith('=|bin|')) continue;
+              if (!line.startsWith('=')) continue;
               final String root =
                   request[request.indexOf('--closure-root') + 1];
-              final dir = '$root/${line.substring(6)}';
+              final dir = '$root/${line.split('|').last}';
               add('$dir/index.json');
               add('$dir/outline.dill');
             }
@@ -13846,11 +13860,8 @@ class A {
       expect(result.exitCode, 0, reason: result.output);
     }
 
-    Map<String, List<int>> outputs(
-      String name, {
-      String config = 'k8-fastbuild',
-    }) {
-      final out = '${bin(config)}/$name';
+    Map<String, List<int>> outputs(String name, {String? config}) {
+      final out = '${bin(config ?? home())}/$name';
       return {
         for (final String dir in ['kmod', 'koutline'])
           for (final MapEntry(:key, :value) in _tree('$out.$dir').entries)
@@ -13886,12 +13897,11 @@ class A {
       return compiled;
     }
 
-    List<String> look({String config = 'k8-fastbuild', bool shared = false}) =>
-        [
-          ...args('pk', config: config, deps: ['dep'], shared: shared),
-          '--prebuilt-module',
-          'pk.pack',
-        ];
+    List<String> look({String? config, bool shared = false}) => [
+      ...args('pk', config: config, deps: ['dep'], shared: shared),
+      '--prebuilt-module',
+      'pk.pack',
+    ];
 
     /// Sends [request] and expects it to succeed, and to hit or to miss.
     Future<String> looks(List<String> request, {required bool hit}) async {
@@ -13916,58 +13926,71 @@ class A {
       worker = await _Worker.start(flags: flags);
     });
 
-    tearDown(() => worker.close());
+    tearDown(() {
+      web = moved = false;
+      language = '';
+      defines = const [];
+      return worker.close();
+    });
 
-    for (final shared in [false, true]) {
-      test(
-        'gives a hit the bytes of a compile, in another directory and '
-        'configuration${shared ? ', with what an application needs' : ''}',
-        () async {
-          final Map<String, List<int>> compiled = await fill(shared: shared);
-          expect(compiled.containsKey('texts'), shared);
-          expect(compiled.containsKey('env'), shared);
-          expect(
-            compiled.keys,
-            containsAll([
-              'kmod/index.json',
-              'koutline/sources/pk/lib/web.dart',
-            ]),
-          );
-          await worker.close();
-          final Directory filled = _ws;
-          final Directory other = Directory.systemTemp.createTempSync('other_');
-          addTearDown(() => filled.deleteSync(recursive: true));
-          writePackages(other);
-          _ws = other;
-          File('${filled.path}/pk.pack').copySync('${other.path}/pk.pack');
-          worker = await _Worker.start(flags: flags);
-          const config = 'k8-opt';
-          await compile(worker, args('dep', config: config));
-          // Nothing old stays.
-          _write('${bin(config)}/pk.kmod/k9.bin', 'old');
-          _write('${bin(config)}/pk.koutline/sources/old.dart', 'old');
-          await looks(look(config: config, shared: shared), hit: true);
-          final Map<String, List<int>> taken = outputs('pk', config: config);
-          if (shared) {
-            // The record names dependencies by their path.
-            final String own = utf8.decode(compiled['env']!);
-            expect(own, contains('"bazel-out/k8-fastbuild/bin/dep.koutline"'));
-            compiled['env'] = utf8.encode(
-              own.replaceAll('k8-fastbuild', config),
-            );
-            // The sources are no part of the pack.
+    for (final (shared, behind, forWeb) in [
+      (false, false, false),
+      (true, false, false),
+      (true, true, false),
+      (true, true, true),
+    ]) {
+      test('gives a hit the bytes of a compile, in another directory and '
+          'configuration${shared ? ', with what an application needs' : ''}'
+          '${behind ? ', both behind a transition' : ''}'
+          '${forWeb ? ', for the web' : ''}', () async {
+        moved = behind;
+        web = forWeb;
+        File(web ? _webPlatform : _platform)
+            .copySync('${_ws.path}/platform.dill');
+        final Map<String, List<int>> compiled = await fill(shared: shared);
+        expect(compiled.containsKey('texts'), shared && !web);
+        expect(compiled.containsKey('env'), shared);
+        expect(
+          compiled.keys,
+          containsAll([
+            'kmod/index.json',
+            if (web) 'kmod/0.js' else 'koutline/sources/pk/lib/web.dart',
+          ]),
+        );
+        await worker.close();
+        final Directory filled = _ws;
+        final Directory other = Directory.systemTemp.createTempSync('other_');
+        addTearDown(() => filled.deleteSync(recursive: true));
+        writePackages(other);
+        _ws = other;
+        File('${filled.path}/pk.pack').copySync('${other.path}/pk.pack');
+        worker = await _Worker.start(flags: flags);
+        final config = behind ? 'k8-opt-ST-2' : 'k8-opt';
+        await compile(worker, args('dep', config: config));
+        // Nothing old stays.
+        _write('${bin(config)}/pk.kmod/k9.bin', 'old');
+        _write('${bin(config)}/pk.koutline/sources/old.dart', 'old');
+        await looks(look(config: config, shared: shared), hit: true);
+        final Map<String, List<int>> taken = outputs('pk', config: config);
+        if (shared) {
+          // The record names dependencies by their path.
+          final String own = utf8.decode(compiled['env']!);
+          expect(own, contains('"${bin(home())}/dep.koutline"'));
+          compiled['env'] = utf8.encode(own.replaceAll(home(), config));
+          // The sources are no part of the pack.
+          if (!web) {
             final String pack = latin1.decode(_read('pk.pack'));
             expect(pack, contains('org-dartlang-root:///pk/lib/a_part.dart'));
             expect(pack, isNot(contains('int part() => 2;')));
           }
-          expect(taken, compiled);
-          expect(_read('${bin(config)}/pk.unused'), isEmpty);
-          expect(
-            _text('${bin(config)}/pk.package_config.json'),
-            contains('"name": "dep"'),
-          );
-        },
-      );
+        }
+        expect(taken, compiled);
+        expect(_read('${bin(config)}/pk.unused'), isEmpty);
+        expect(
+          _text('${bin(config)}/pk.package_config.json'),
+          contains('"name": "dep"'),
+        );
+      });
     }
 
     test('fills the pack with the bundles the worker writes', () async {
@@ -13995,6 +14018,93 @@ class A {
         }
       }
     });
+
+    test('does not take a module for the VM in place of one for the web, '
+        'nor the other way round', () async {
+      for (final filled in [true, false]) {
+        for (final bool forWeb in [filled, !filled]) {
+          web = forWeb;
+          File(web ? _webPlatform : _platform)
+              .copySync('${_ws.path}/platform.dill');
+          if (forWeb == filled) {
+            await fill();
+          } else {
+            await compile(worker, args('dep'));
+          }
+          await looks(look(), hit: forWeb == filled);
+        }
+      }
+    });
+
+    for (final forWeb in [false, true]) {
+      test('compiles when a transition changed more than the name of the '
+          'configuration${forWeb ? ', for the web' : ''}', () async {
+        moved = true;
+        web = forWeb;
+        File(web ? _webPlatform : _platform)
+            .copySync('${_ws.path}/platform.dill');
+        _write('pk/lib/b.dart', '''
+import 'a.dart';
+
+const String mode = String.fromEnvironment('MODE');
+const bool product = bool.fromEnvironment('dart.vm.product');
+
+class B {
+  int run(int x) => A().run(x) + mode.length + (product ? 1 : 0);
+}
+''');
+        const config = 'k8-fastbuild-ST-2';
+        const own = ['MODE=one', 'dart.vm.product=false'];
+        void plain() {
+          defines = own;
+          language = '3.10';
+        }
+
+        plain();
+        final Map<String, List<int>> compiled = await fill(shared: true);
+        List<String> request({bool tracked = true, bool pack = true}) => [
+          for (final String arg in args(
+            'pk',
+            config: config,
+            deps: ['dep'],
+            shared: true,
+          ))
+            if (tracked || arg != '--track-widget-creation') arg,
+          if (pack) ...['--prebuilt-module', 'pk.pack'],
+        ];
+        await compile(worker, args('dep', config: config));
+        await looks(request(), hit: true);
+        for (final (String what, void Function() change, bool tracked)
+            in <(String, void Function(), bool)>[
+              ('a define', () => defines = ['MODE=other', own.last], true),
+              (
+                'product mode',
+                () => defines = [own.first, 'dart.vm.product=true'],
+                true,
+              ),
+              ('the language version', () => language = '3.9', true),
+              ('creation tracking', () {}, false),
+            ]) {
+          plain();
+          change();
+          await compile(worker, args('dep', config: config));
+          await looks(request(tracked: tracked), hit: false);
+          final Map<String, List<int>> made = outputs('pk', config: config);
+          // No widget is there to track.
+          if (tracked) {
+            expect(
+              {...made}..remove('env'),
+              isNot({...compiled}..remove('env')),
+              reason: what,
+            );
+          }
+          final _Worker fresh = await _Worker.start(flags: flags);
+          await compile(fresh, request(tracked: tracked, pack: false));
+          await fresh.close();
+          expect(outputs('pk', config: config), made, reason: what);
+        }
+      });
+    }
 
     test('compiles when a source was saved after Bazel read it', () async {
       await fill(shared: true);
