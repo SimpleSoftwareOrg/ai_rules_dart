@@ -9,7 +9,7 @@ tested by `reload_compiler_stock_test.dart`.
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//dart/private:module_compiler_versions.bzl", "MODULE_COMPILER_SOURCES")
-load("//dart/private:reload_compiler_program.bzl", "reload_compiler_program")
+load("//dart/private:reload_compiler_program.bzl", "NEWEST_RELOAD_COMPILER_VERSION", "reload_compiler_program")
 load(
     "//dart/private:reload_compiler_versions.bzl",
     "RELOAD_COMPILER_LINES",
@@ -22,8 +22,9 @@ load("//dart/private:versions.bzl", "TOOL_VERSIONS")
 
 visibility(["//dart/..."])
 
-# The SDK version the reload compiler is tested with: the newest that has one.
-_TEST_VERSION = RELOAD_COMPILER_VERSIONS[0]
+# The SDK version the reload compiler is tested with. While no listed version has
+# one it is None, and only the tests that need none are declared.
+_TEST_VERSION = NEWEST_RELOAD_COMPILER_VERSION
 
 # The newest SDK version without a reload compiler. Once every listed line has
 # one, a version that no line has takes its place in the unit test alone.
@@ -71,8 +72,8 @@ def _field_test(version, flag):
         },
     )
 
-_asked_test = _field_test(_TEST_VERSION, True)
-_not_asked_test = _field_test(_TEST_VERSION, False)
+_asked_test = _field_test(_TEST_VERSION or _UNPATCHED_VERSION, True)
+_not_asked_test = _field_test(_TEST_VERSION or _UNPATCHED_VERSION, False)
 _unpatched_line_test = _field_test(_UNPATCHED_VERSION, True)
 
 def _actions_test_impl(ctx):
@@ -100,9 +101,10 @@ _actions_test = analysistest.make(
 def _versions_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, None, reload_compiler_sources_label("9.9.9"), "an unlisted version has none")
-    asserts.equals(env, None, reload_compiler_sources_label("3.13.99"), "a version whose sources are not pinned has none")
     asserts.equals(env, None, reload_compiler_sources_label(_UNPATCHED_VERSION), "a line without a patch has none")
-    asserts.equals(env, RELOAD_COMPILER_LINES["3.13"], reload_compiler_line("3.13.0-1.0.dev"))
+    for line, row in RELOAD_COMPILER_LINES.items():
+        asserts.equals(env, row, reload_compiler_line(line + ".0-1.0.dev"))
+        asserts.equals(env, None, reload_compiler_sources_label(line + ".99"), "a version whose sources are not pinned has none")
     for version in RELOAD_COMPILER_VERSIONS:
         asserts.true(env, reload_compiler_sources_label(version) != None, "%s has a sources label" % version)
         known = MODULE_COMPILER_SOURCES[version].language_versions | reload_compiler_line(version).language_versions
@@ -121,18 +123,20 @@ def reload_compiler_test_suite(name):
     Args:
       name: Name of the generated `test_suite`.
     """
+    tests = ["unit"]
     for kind in ["patched", "stock"]:
         reload_compiler_program(
             name = "%s_%s" % (name, kind),
             patched = kind == "patched",
-            version = _TEST_VERSION,
         )
-        _actions_test(
-            name = "%s_%s_actions" % (name, kind),
-            size = "small",
-            patched = kind == "patched",
-            target_under_test = ":%s_%s_snapshot" % (name, kind),
-        )
+        if _TEST_VERSION:
+            _actions_test(
+                name = "%s_%s_actions" % (name, kind),
+                size = "small",
+                patched = kind == "patched",
+                target_under_test = ":%s_%s_snapshot" % (name, kind),
+            )
+            tests.append(kind + "_actions")
 
     # The patches of a line have to fit every version of it. Only the version
     # above is compiled.
@@ -150,35 +154,33 @@ def reload_compiler_test_suite(name):
             tags = ["manual"],
         )
         applied.append(":%s_%s_sources" % (name, version))
-    build_test(
-        name = name + "_applies",
-        size = "small",
-        targets = applied,
-    )
+    if applied:
+        build_test(
+            name = name + "_applies",
+            size = "small",
+            targets = applied,
+        )
+        tests.append("applies")
     _probe(
         name = name + "_probe",
         tags = ["manual"],
     )
-    tests = {
-        "asked": (_asked_test, True),
-        "not_asked": (_not_asked_test, False),
-    }
+    fields = {}
+    if _TEST_VERSION:
+        fields["asked"] = (_asked_test, True)
+        fields["not_asked"] = (_not_asked_test, False)
     if _UNPATCHED_VERSION in TOOL_VERSIONS:
-        tests["unpatched_line"] = (_unpatched_line_test, False)
-    for kind, (test, present) in tests.items():
+        fields["unpatched_line"] = (_unpatched_line_test, False)
+    for kind, (test, present) in fields.items():
         test(
             name = "%s_%s" % (name, kind),
             size = "small",
             present = present,
             target_under_test = ":" + name + "_probe",
         )
+        tests.append(kind)
     unittest.suite(name + "_unit", _versions_test)
     native.test_suite(
         name = name,
-        tests = [":%s_%s" % (name, kind) for kind in tests] + [
-            ":%s_applies" % name,
-            ":%s_patched_actions" % name,
-            ":%s_stock_actions" % name,
-            ":%s_unit" % name,
-        ],
+        tests = [":%s_%s" % (name, kind) for kind in tests],
     )

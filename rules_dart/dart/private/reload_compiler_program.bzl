@@ -57,8 +57,14 @@ _manifest = rule(
     },
 )
 
-def reload_compiler_program(name, main = None, srcs = [], patched = True, version = RELOAD_COMPILER_VERSIONS[0]):
+# The newest SDK version with a reload compiler, or None when no listed one has it.
+NEWEST_RELOAD_COMPILER_VERSION = RELOAD_COMPILER_VERSIONS[0] if RELOAD_COMPILER_VERSIONS else None
+
+def reload_compiler_program(name, main = None, srcs = [], patched = True, version = NEWEST_RELOAD_COMPILER_VERSION):
     """Compiles a test's program against the packages of the reload compiler.
+
+    While no listed SDK version has a reload compiler, the target is an
+    incompatible one: Bazel skips it in `//...`, and every test that needs it.
 
     Args:
       name: The target: a JSON file with the runfiles paths `program` (the AOT
@@ -69,8 +75,16 @@ def reload_compiler_program(name, main = None, srcs = [], patched = True, versio
       main: The program. None: the reload compiler itself.
       srcs: The files that `main` imports, by relative paths.
       patched: Whether the packages are patched; else they are the SDK's own.
-      version: The Dart SDK version, one of `RELOAD_COMPILER_VERSIONS`.
+      version: The Dart SDK version, one of `RELOAD_COMPILER_VERSIONS`, or None
+        when that is empty.
     """
+    if not version:
+        native.filegroup(
+            name = name,
+            testonly = True,
+            target_compatible_with = ["@platforms//:incompatible"],
+        )
+        return
     sdk = "@dart_toolchains//sdk/%s:" % version
     dart_reload_compiler(
         name = name + "_snapshot",

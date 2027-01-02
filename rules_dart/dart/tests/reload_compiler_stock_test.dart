@@ -224,6 +224,16 @@ void main(List<String> args) {
   });
   tearDownAll(() => _ws.deleteSync(recursive: true));
 
+  // Without the patched files the front end reads the SDK's own, and nothing
+  // fails. `NarrowReload` is the class that every patch calls.
+  test('the patches are in the patched program, and only there', () {
+    bool isPatched(String program) =>
+        latin1.decode(File(program).readAsBytesSync()).contains('NarrowReload');
+    expect(isPatched(patched), isTrue);
+    expect(isPatched(stock), isFalse);
+    expect(isPatched(shipped), isFalse);
+  });
+
   test('without the patches it is the compiler of the SDK', () async {
     final List<_Answer> expected = await _run(shipped);
     // The session has an error and its cure, and edits that write a kernel.
