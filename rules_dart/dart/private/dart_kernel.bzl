@@ -840,20 +840,23 @@ def no_module_compiler_error(label, dart_sdk_info):
         dart_sdk_info.version,
     )
 
-def dep_kernels_or_none(deps):
+def dep_kernels_or_none(deps, module_info = None):
     """The `DartKernelInfo` of each dependency, or None if any lacks one.
 
     Args:
       deps: The `deps` attribute's targets.
+      module_info: Experimental. The provider whose `kernel_info` is the module,
+        such as `DartWebModuleInfo`; None for the dependency's own
+        `DartKernelInfo`.
 
     Returns:
       A list of `DartKernelInfo`, or None.
     """
     out = []
     for dep in deps:
-        if DartKernelInfo not in dep:
+        if (module_info or DartKernelInfo) not in dep:
             return None
-        out.append(dep[DartKernelInfo])
+        out.append(dep[module_info].kernel_info if module_info else dep[DartKernelInfo])
     return out
 
 def linked_kernels(deps):
@@ -1488,7 +1491,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         ] if f] + (library_digests.files if library_digests != None else []),
         unused_inputs_list = unused_inputs_list,
         mnemonic = mnemonic,
-        progress_message = "Compiling Dart kernel module %s" % outputs.output.short_path,
+        progress_message = "Compiling Dart %s module %s" % ("web" if settings.target == "dartdevc" else "kernel", outputs.output.short_path),
         env = writable_home_env(tools.dartaotruntime, outputs.output),
         # Bazel maps no path inside a file, so none where the closure file holds whole paths.
         execution_requirements = worker_requirements(mnemonic, path_mapping = closure_list == None or supports_closure_relative),
@@ -1703,7 +1706,7 @@ def _inconsistent_package(records):
         return "packages %s all sit at the workspace root: a package config holds one root package" % ", ".join(["`%s`" % r for r in roots])
     return None
 
-def _not_modular_reasons(ctx, tools, target_sdk, closure, own_files, own_record, kernels, entry_point = None):
+def _not_modular_reasons(ctx, tools, target_sdk, closure, own_files, own_record, kernels, entry_point = None, module_info = None):
     """Why an executable's closure cannot compile and link as modules: a list of messages, empty when it can.
 
     Args:
@@ -1717,6 +1720,8 @@ def _not_modular_reasons(ctx, tools, target_sdk, closure, own_files, own_record,
       entry_point: The struct from `entry_point_library` when a library in
         `deps` lists `main`, or None. That library owns `main`, so `main` is
         no source of the executable's own.
+      module_info: The provider that carries the dependencies' modules, as
+        `dep_kernels_or_none` takes it; None for `DartKernelInfo`.
 
     Returns:
       `(reasons, scan)`: the messages, and the flattened closure scan (or None).
@@ -1728,8 +1733,8 @@ def _not_modular_reasons(ctx, tools, target_sdk, closure, own_files, own_record,
             (tools.version, target_sdk.version),
         )
     if kernels == None:
-        missing = [str(dep.label) for dep in ctx.attr.deps if DartKernelInfo not in dep]
-        reasons.append("%s provide no kernel module (`DartKernelInfo`)" % ", ".join(missing))
+        missing = [str(dep.label) for dep in ctx.attr.deps if (module_info or DartKernelInfo) not in dep]
+        reasons.append("%s provide no %s" % (", ".join(missing), "web module (`DartWebModuleInfo`)" if module_info else "kernel module (`DartKernelInfo`)"))
     else:
         for k in kernels:
             if not k.modular:
@@ -1761,7 +1766,8 @@ def modular_executable_tools(
         target_sdk = None,
         closure = None,
         own_defines = [],
-        aot_link = False):
+        aot_link = False,
+        module_info = None):
     """The tools an executable compiles its entry module with, or None when it compiles from sources.
 
     A kernel executable (`dart_test`, `dart_binary(compile_mode = "kernel")`)
@@ -1799,6 +1805,8 @@ def modular_executable_tools(
         release path: a shape it cannot link (code assets, `dart_compile_flags`,
         any reason above) takes the program's sources instead, and this returns
         None.
+      module_info: Experimental. The provider that carries the dependencies' modules, as
+        `dep_kernels_or_none` takes it; None for `DartKernelInfo`.
 
     Returns:
       The struct from `find_kernel_module_tools`, or None. Its `entry_point`
@@ -1821,9 +1829,9 @@ def modular_executable_tools(
     if target_sdk == None:
         target_sdk = ctx.toolchains[_TOOLCHAIN_TYPE].dart_sdk_info
 
-    kernels = dep_kernels_or_none(ctx.attr.deps)
+    kernels = dep_kernels_or_none(ctx.attr.deps, module_info)
     entry_point = entry_point_library(own_files[0] if own_files else None, ctx.attr.deps)
-    reasons, scan = _not_modular_reasons(ctx, tools, target_sdk, closure, own_files, own_record, kernels, entry_point)
+    reasons, scan = _not_modular_reasons(ctx, tools, target_sdk, closure, own_files, own_record, kernels, entry_point, module_info)
     for flag in compile_flags:
         reasons.append("`dart_compile_flags` entry `%s` cannot be given to a kernel module compile; only `-D` defines can, as `defines`" % flag)
     if own_defines:
@@ -1832,8 +1840,9 @@ def modular_executable_tools(
         if reasons or resolved_assets:
             return None
     elif reasons:
-        fail("%s compiles as kernel modules, and cannot:\n%s" % (
+        fail("%s compiles as %s modules, and cannot:\n%s" % (
             ctx.label,
+            "web" if module_info else "kernel",
             "\n".join(["  - " + r for r in reasons]),
         ))
 
@@ -2074,6 +2083,68 @@ def modular_executable_kernel(
       The shared `base_dill` File if `link.use_base_dill` is True and a dependency
       provides one, or None.
     """
+    module = executable_entry_module(
+        ctx,
+        tools,
+        sources,
+        packages,
+        dep_kernels,
+        ctx.label.name + ".entry.kmod",
+        compile,
+        own_defines = own_defines,
+        native_assets = native_assets,
+    )
+    entry = module.entry
+    dep_closure = module.dep_closure
+    base_dill = None
+    base_keys = None
+    base_kmods = depset()
+    if link.use_base_dill:
+        base_dill, base_keys, base_kmods = exec_base_dill(dep_kernels)
+    link_dep_closure = exec_link_closure(dep_closure, base_dill, base_keys, base_kmods)
+    part = shared_test_part(ctx, dep_kernels) if part_output != None else None
+    kernel_link_action(
+        ctx,
+        link_dep_closure,
+        entry,
+        output,
+        base_keys = base_keys,
+        part = part,
+        part_output = part_output if part != None else None,
+        platform_dill = link.platform_dill,
+        append_base = base_dill if link.append_base else None,
+    )
+    return base_dill
+
+def executable_entry_module(
+        ctx,
+        tools,
+        sources,
+        packages,
+        dep_kernels,
+        output_name,
+        compile,
+        own_defines = [],
+        native_assets = None):
+    """Compiles an executable's entry module, linking nothing.
+
+    Args:
+      ctx: The rule context.
+      tools: The module compiler's struct, from `modular_executable_tools`.
+      sources: The entry module's `struct(uri, file)` list, its entry point first.
+      packages: The executable's `DartPackageInfo` records, its own first; or
+        None, as `modular_executable_kernel` takes them.
+      dep_kernels: The `DartKernelInfo` of each direct dependency.
+      output_name: The name of the entry module's directory.
+      compile: The struct from `kernel_compile_settings`: target and platform.
+      own_defines: The executable's own `defines`, after those of the build.
+      native_assets: The native assets manifest the module holds, or None.
+
+    Returns:
+      `struct(entry, dep_closure, uri)`: the entry module's directory, a
+      postorder depset of the modules it reaches, and the import URI of the
+      library that holds the entry point.
+    """
     validate_dart_defines(own_defines, "the `defines` attribute of %s" % ctx.label)
     sources = entry_sources_from_library(sources, getattr(tools, "entry_point", None))
     clean = getattr(tools, "clean_closure", None) if packages == None else None
@@ -2100,7 +2171,7 @@ def modular_executable_kernel(
     else:
         entry_packages = (packages, depset()) if packages else packages
         list_closure = False
-    entry = ctx.actions.declare_directory(ctx.label.name + ".entry.kmod")
+    entry = ctx.actions.declare_directory(output_name)
     kernel_module_action(
         ctx,
         tools,
@@ -2131,25 +2202,7 @@ def modular_executable_kernel(
         ),
         compile,
     )
-    base_dill = None
-    base_keys = None
-    base_kmods = depset()
-    if link.use_base_dill:
-        base_dill, base_keys, base_kmods = exec_base_dill(dep_kernels)
-    link_dep_closure = exec_link_closure(dep_closure, base_dill, base_keys, base_kmods)
-    part = shared_test_part(ctx, dep_kernels) if part_output != None else None
-    kernel_link_action(
-        ctx,
-        link_dep_closure,
-        entry,
-        output,
-        base_keys = base_keys,
-        part = part,
-        part_output = part_output if part != None else None,
-        platform_dill = link.platform_dill,
-        append_base = base_dill if link.append_base else None,
-    )
-    return base_dill
+    return struct(entry = entry, dep_closure = dep_closure, uri = sources[0].uri)
 
 SHARED_TEST_PART_MIN = 64
 
@@ -2257,7 +2310,7 @@ def _kmod_pkg_name(kmod):
             return name[:-len(suffix)]
     return name
 
-def _lib_kernel_gate(ctx, opaque, rule_deps):
+def _lib_kernel_gate(ctx, opaque, rule_deps, module_info = None):
     """Returns (tools, deps, dep_kernels, env), or a reason string when no module is built.
 
     `env` is `struct(defines, define_file)`: the environment of the executable
@@ -2279,10 +2332,10 @@ def _lib_kernel_gate(ctx, opaque, rule_deps):
             fail(no_module_compiler_error(ctx.label, exec_tc.dart_sdk_info))
         return "%s compiles no module: the build registers no exec tools toolchain (`@rules_dart//dart:exec_tools_toolchain_type`)" % ctx.label
     deps = rule_deps if rule_deps != None else ctx.attr.deps
-    dep_kernels = dep_kernels_or_none(deps)
+    dep_kernels = dep_kernels_or_none(deps, module_info)
     if dep_kernels == None:
-        missing = [str(dep.label) for dep in deps if DartKernelInfo not in dep]
-        return "%s compiles no module: its dependencies %s provide none (`DartKernelInfo`)" % (ctx.label, ", ".join(missing))
+        missing = [str(dep.label) for dep in deps if (module_info or DartKernelInfo) not in dep]
+        return "%s compiles no module: its dependencies %s provide none (`%s`)" % (ctx.label, ", ".join(missing), "DartWebModuleInfo" if module_info else "DartKernelInfo")
     return tools, deps, dep_kernels, env
 
 def _lib_kernel_records(deps, own_record, own_records):
@@ -2465,8 +2518,10 @@ def library_kernel_info(ctx, library, compile, options):
       A `DartKernelInfo`.
     """
 
-    name = ctx.label.name
-    gated = _lib_kernel_gate(ctx, options.opaque, options.rule_deps)
+    # A web module sits beside the kernel module of the same library.
+    web = compile.target == "dartdevc"
+    name = ctx.label.name + (".web" if web else "")
+    gated = _lib_kernel_gate(ctx, options.opaque, options.rule_deps, getattr(options, "module_info", None))
     if type(gated) == "string":
         return no_kernel_module(gated)
     tools, deps, dep_kernels, env = gated
@@ -2495,7 +2550,7 @@ def library_kernel_info(ctx, library, compile, options):
         return lib_kernel_facade(graph, bases, cross_pkg_srcs, dep_part = dep_part, closure_config = closure_config(dep_kernels))
     config = closure_config(dep_kernels, ctx.bin_dir.path)
 
-    kmod = ctx.actions.declare_directory(name + ".kmod")
+    kmod = ctx.actions.declare_directory(name + (".jsmod" if web else ".kmod"))
     closed = library_closed_outlines(ctx)
 
     # An external module (another repository) is declared in full by every

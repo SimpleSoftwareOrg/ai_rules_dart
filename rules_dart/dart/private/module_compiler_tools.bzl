@@ -3,7 +3,8 @@
 `module_compiler_tools` resolves the exec tools toolchain, as every module
 action does, and hands a test the same tool those actions run: its only file is
 a JSON object naming the runfiles path of the module compiler, of the
-`dartaotruntime` that runs it, of the platform kernel and of `dart`.
+`dartaotruntime` that runs it, of the platform kernels of the VM and of the web,
+and of `dart`.
 """
 
 visibility(["//dart/..."])
@@ -16,11 +17,13 @@ def _rlocation(ctx, f):
     return ctx.workspace_name + "/" + f.short_path
 
 def _module_compiler_tools_impl(ctx):
-    sdk = ctx.toolchains[_EXEC_TOOLS_TOOLCHAIN].dart_sdk_info
+    toolchain = ctx.toolchains[_EXEC_TOOLS_TOOLCHAIN]
+    sdk = toolchain.dart_sdk_info
     files = {
         "module_compiler": sdk.module_compiler,
         "dartaotruntime": sdk.kernel_module_files.dartaotruntime,
         "platform": sdk.kernel_module_files.platform_dill,
+        "web_platform": toolchain.module_compiler_web_platform,
         "dart": sdk.dart,
     }
     manifest = ctx.actions.declare_file(ctx.label.name + ".json")

@@ -1,0 +1,17 @@
+load("//dart:defs.bzl", "dart_library")
+
+package(default_visibility = ["//dart/tests:__pkg__"])
+
+exports_files(["main.dart"])
+
+# Its files are not known at analysis (`srcs_dir` names no directory): no module holds it.
+dart_library(
+    name = "opaque",
+    package_name = "web_opaque",
+    srcs_dir = "main.dart",
+    tags = [
+        "manual",
+        "no-dart-analyze",
+    ],
+    deps = ["//dart/tests/web_module_fixture/greeter"],
+)
