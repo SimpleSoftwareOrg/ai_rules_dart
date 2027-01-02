@@ -16,6 +16,7 @@ jobs:
           - {name: shared-assets, flags: "--@rules_flutter//flutter:test_assets=//:test_assets"}
           - {name: no-part, flags: "--@rules_flutter//flutter:flutter_test_part=false"}
           - {name: no-snapshot, flags: "--@rules_flutter//flutter:test_snapshot=false"}
+          - {name: from-cache, flags: "--disk_cache=/tmp/dc", again: "yes"}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
@@ -24,14 +25,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FLAGS: ${{ matrix.flags }}
+          AGAIN: ${{ matrix.again }}
         run: |
-          set -eu
+          set -euo pipefail
           sudo rm -rf /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/dotnet
           mkdir -p "$RUNNER_TEMP/r" && cd "$RUNNER_TEMP/r"
           R=https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download
           curl -sSfL $R/rules_flutter-v1.19.0/rules_flutter-v1.19.0.tar.gz | tar xz
           curl -sSfL $R/rules_dart-v1.20.0/rules_dart-v1.20.0.tar.gz | tar xz
-          python3 "$GITHUB_WORKSPACE/lab/gen.py" ws 30 "$GITHUB_WORKSPACE/rules_flutter/e2e/hello_world"
+          python3 "$GITHUB_WORKSPACE/lab/gen.py" ws 30 "$GITHUB_WORKSPACE/rules_flutter/e2e/shared_test_part"
           cat > ws/MODULE.bazel <<X
           module(name = "trial")
           bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
@@ -46,7 +48,13 @@ jobs:
           printf '%s\n' 'load("@rules_flutter//flutter:defs.bzl", "flutter_test_assets")' 'flutter_test_assets(name = "test_assets", testonly = True, visibility = ["//visibility:public"], deps = ["@deps//:flutter", "@deps//:cupertino_icons", "@deps//:flutter_localized_locales"])' >> ws/BUILD.bazel
           printf '%s\n' 'common --java_runtime_version=remotejdk_25' 'common --tool_java_language_version=25' 'common --tool_java_runtime_version=remotejdk_25' > ws/.bazelrc
           cd ws
-          bazel --output_base="$RUNNER_TEMP/ob" test //modules/... $FLAGS --color=no --curses=no --show_progress_rate_limit=60 --test_output=errors --keep_going 2>&1 | tail -40
+          run() { bazel --output_base="$RUNNER_TEMP/ob" test //modules/... $FLAGS --color=no --curses=no --show_progress_rate_limit=60 --test_output=errors --keep_going "$@" 2>&1 | tail -40; }
+          run
+          if [ "$AGAIN" = yes ]; then
+            python3 "$GITHUB_WORKSPACE/lab/count.py" "$RUNNER_TEMP/ob"
+            bazel --output_base="$RUNNER_TEMP/ob" clean
+            run --nocache_test_results
+          fi
       - name: Count
         if: always()
         run: |

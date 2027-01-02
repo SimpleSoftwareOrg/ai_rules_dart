@@ -32,7 +32,7 @@ for idx in glob.glob(B+'/**/*.flutter_entry.kmod/index.json',recursive=True):
     tests[n]=(sum(s['length'] for s in sc),reach([owner[u] for u in im if u in owner]))
 print(len(mods),'modules',len(tests),'tests; framework base',sum(os.path.getsize(f) for f in glob.glob(B+'/external/*flutter_test/*.flutter_base.dill'))/1e6,'MB')
 mb=lambda x: round(x/1e6,1)
-ent=sum(e for e,_ in tests.values()); print('entries',mb(ent),'| everything a test reaches beyond the framework, mean',mb(sum(size(r) for _,r in tests.values())/max(1,len(tests))),'max',mb(max(size(r) for _,r in tests.values())))
+ent=sum(e for e,_ in tests.values()); print('entries',mb(ent),'| everything a test reaches beyond the framework, mean',mb(sum(size(r) for _,r in tests.values())/max(1,len(tests))),'max',mb(max((size(r) for _,r in tests.values()),default=0)))
 real=[f for f in glob.glob(B+'/**/*_test.dill',recursive=True)]; print('on disk today: test dills',mb(sum(map(os.path.getsize,real))),'parts',mb(sum(os.path.getsize(f) for f in glob.glob(B+'/**/*.part.dill',recursive=True))),'tests with a part',sum(os.path.getsize(f)>0 for f in glob.glob(B+'/**/*_test.part',recursive=True)))
 print('no sharing',mb(ent+sum(size(r) for _,r in tests.values())))
 # one piece per module: what its best single root reaches inside the module; a test links it when it reaches the root
