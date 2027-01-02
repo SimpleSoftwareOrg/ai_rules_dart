@@ -22,7 +22,7 @@ void main() {
   });
 
   test('the panel takes the place of the temporary folder', () {
-    const String main = r'''
+    const main = r'''
 import 'marks.dart';
   Text('temp: $_tempDir'),
 ''';
