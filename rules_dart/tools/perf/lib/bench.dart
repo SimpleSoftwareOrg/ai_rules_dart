@@ -11,6 +11,7 @@
 /// bazel run //perf:bench -- pair --base=DIR --head=DIR --flows=flutter.test1. --scratch=...
 /// bazel run //perf:bench -- check --flows=tag:memgate --memory-budgets=perf/data/memgate.budgets.json --scratch=...
 /// bazel run //perf:bench -- budgets --rows=a.jsonl,b.jsonl --out=budgets.json
+/// bazel run //perf:bench -- disk --example=linux --scratch=... --limits=perf/data/disk.limits.json
 /// bazel run //perf:bench -- agree --a=pass1.jsonl --b=pass2.jsonl
 /// bazel run //perf:bench -- gate --rows=tonight.jsonl --history=nights/ --sha=SHA --out=gate-out
 /// bazel run //perf:bench -- table --rows=rows.jsonl --out=table.md
@@ -24,6 +25,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'src/check.dart';
+import 'src/disk.dart';
 import 'src/flow.dart';
 import 'src/flows/catalogue.dart';
 import 'src/flows/common.dart';
@@ -41,6 +43,7 @@ import 'src/stats.dart';
 import 'src/table.dart';
 
 export 'src/check.dart';
+export 'src/disk.dart';
 export 'src/gate.dart';
 export 'src/flow.dart';
 export 'src/history.dart';
@@ -64,6 +67,9 @@ commands:
             --rows=FILE[,FILE] --out=FILE [--margin=0.15] [--floor-mb=32]
             [--how=TEXT]; each budgeted figure's reference is its largest
             value over the rows; prints each figure's spread
+  disk      build an example from nothing and count what it leaves on disk:
+            downloads, unpacked repositories, build outputs by kind (exit 1
+            when a size is over its limit)
   agree     compare two passes of the same flows, --a=FILE --b=FILE or
             --rows=FILE (exit 1 when one disagrees)
   history   print the last --last=10 entries of a history JSONL file (--file=FILE)
@@ -167,6 +173,19 @@ run and check options:
   --history=FILE         append one JSON line per (run, role) to this history file
   --ledger=FILE          also append the rows to this ledger, holding
   --ledger-lock=FILE     this lock with flock
+disk options (also --scratch, which must hold no earlier count, --repo,
+--bazel and --bazelrc-line):
+  --example=NAME[,NAME]  linux, android (needs --bazelrc-line=
+                         'common --repo_env=ANDROID_HOME=DIR'), web
+                         (default: all three)
+  --rules=DIR            the directory with rules_dart/ and rules_flutter/ to
+                         build with (default: --repo); two unpacked release
+                         archives count what a user of that release has
+  --limits=FILE          check against the recorded sizes of this file
+  --report=FILE          also write the tables here (markdown)
+  --out=FILE             append the counts here (JSON lines)
+  --counts=FILE[,FILE]   use these counts instead of building
+  --record --how=TEXT    write the largest of the counts into --limits
 pair options (also --scratch, which must hold no earlier pair, --flows,
 --bazel, --bazelrc-line, --android-bazelrc, --option and --command-limit):
   --base=DIR, --head=DIR  repository checkouts to compare
@@ -232,6 +251,8 @@ Future<int> bench(List<String> args) async {
         return _gate(opts);
       case 'calibrate':
         return _calibrate(opts);
+      case 'disk':
+        return await _disk(opts);
       case 'agree':
         return _agree(opts);
       case 'history':
@@ -351,6 +372,18 @@ Future<String> _sdk(Map<String, String> env) async {
   return 'unknown';
 }
 
+/// The repository the options name, or the one `bazel run` runs in.
+String _repo(_Opts o) {
+  final ws = Platform.environment['BUILD_WORKSPACE_DIRECTORY'];
+  return o['repo'] ??
+      (ws == null
+          ? throw const UsageError('--repo is required outside `bazel run`')
+          : Directory('$ws/../..').resolveSymbolicLinksSync());
+}
+
+List<String> _bazel(_Opts o) =>
+    (o['bazel'] ?? 'bazel').split(' ').where((s) => s.isNotEmpty).toList();
+
 Future<Ctx> _ctx(
   _Opts o, {
   _Side? side,
@@ -360,13 +393,7 @@ Future<Ctx> _ctx(
   final stockEnv = await _stockEnv(o['stock-env']);
   final scratch = side?.scratch ?? o.required('scratch');
   Directory(scratch).createSync(recursive: true);
-  final ws = Platform.environment['BUILD_WORKSPACE_DIRECTORY'];
-  final repo =
-      side?.repo ??
-      o['repo'] ??
-      (ws == null ? null : Directory('$ws/../..').resolveSymbolicLinksSync());
-  if (repo == null)
-    throw const UsageError('--repo is required outside `bazel run`');
+  final repo = side?.repo ?? _repo(o);
   final runs = int.tryParse(o['runs'] ?? '5');
   if (runs == null || runs < 1)
     throw const UsageError('--runs must be at least 1');
@@ -392,10 +419,7 @@ Future<Ctx> _ctx(
   return Ctx(
     repo: repo,
     scratch: Directory(scratch).absolute.path,
-    bazel: (o['bazel'] ?? 'bazel')
-        .split(' ')
-        .where((s) => s.isNotEmpty)
-        .toList(),
+    bazel: _bazel(o),
     stockEnv: stockEnv,
     sdk: await _sdk(stockEnv),
     runs: runs,
@@ -949,6 +973,82 @@ int _budgets(_Opts o) {
     }
   }
   return 0;
+}
+
+Future<int> _disk(_Opts o) async {
+  final counts = <DiskCount>[];
+  final earlier = o['counts'];
+  if (earlier != null) {
+    counts.addAll([
+      for (final path in earlier.split(','))
+        for (final line in File(path).readAsLinesSync())
+          DiskCount.fromJson((jsonDecode(line) as Map).cast<String, Object?>()),
+    ]);
+  } else {
+    final repo = _repo(o);
+    final names =
+        o['example']?.split(',') ?? [for (final e in diskExamples) e.id];
+    final examples = [
+      for (final name in names)
+        diskExamples.firstWhere(
+          (e) => e.id == name,
+          orElse: () => throw UsageError('no example is named $name'),
+        ),
+    ];
+    for (final example in examples) {
+      final count = await measureDisk(
+        example,
+        repo: repo,
+        rules: o['rules'] ?? repo,
+        scratch: Directory(o.required('scratch')).absolute.path,
+        bazel: _bazel(o),
+        rcLines: o.all('bazelrc-line'),
+      );
+      counts.add(count);
+      final out = o['out'];
+      if (out != null) {
+        File(out)
+            .writeAsStringSync('${jsonEncode(count)}\n', mode: FileMode.append);
+      }
+    }
+  }
+  final file = o['limits'];
+  final limits = file == null
+      ? null
+      : DiskLimits.fromJson(
+          (jsonDecode(File(file).readAsStringSync()) as Map)
+              .cast<String, Object?>(),
+        );
+  if (o['record'] != null) {
+    if (limits == null) throw const UsageError('--record needs --limits');
+    final recorded = limits.record(counts, how: o.required('how'));
+    File(file!).writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert(recorded)}\n',
+    );
+    return 0;
+  }
+  final report = counts.map((c) => diskReport(c, limits)).join('\n');
+  stdout.write(report);
+  final reportFile = o['report'];
+  if (reportFile != null) File(reportFile).writeAsStringSync(report);
+  if (limits == null) return 0;
+  // GitHub shows a line of this form on the run's page.
+  String mark(String level) =>
+      Platform.environment['GITHUB_ACTIONS'] == 'true' ? '::$level::' : '';
+  var failed = false;
+  for (final c in counts) {
+    final (:over, :under) = checkDisk(c, limits);
+    for (final row in over) {
+      failed = true;
+      stdout.writeln('${mark('error')}FAIL ${c.id}: over the limit: $row');
+    }
+    for (final row in under) {
+      stdout.writeln(
+        '${mark('warning')}${c.id}: lower the recorded size in $file: $row',
+      );
+    }
+  }
+  return failed ? 1 : 0;
 }
 
 int _agree(_Opts o) {

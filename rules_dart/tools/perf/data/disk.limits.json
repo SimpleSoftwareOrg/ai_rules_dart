@@ -1,0 +1,52 @@
+{
+  "how": "Counted on hosted runners (ubuntu-latest), run 53284829785, rules of main ec207b95b; run 53284019481 before it gave the same bytes.",
+  "room": 0.05,
+  "floor": 10000000,
+  "examples": {
+    "linux": {
+      "total": 4992091097,
+      "downloads": 1037920250,
+      "unpacked repositories": 3192542196,
+      "build outputs": 761628651,
+      "the rules' own tools": 141725873,
+      "web page": 0,
+      "per-app copies": 29895074,
+      "shared modules": 78277797,
+      "kernels": 129987824,
+      "snapshots": 253500275,
+      "native libraries and packages": 51919284,
+      "other outputs": 76322524,
+      "identical copies": 132992154
+    },
+    "android": {
+      "total": 7740100615,
+      "downloads": 1899421120,
+      "unpacked repositories": 4852233964,
+      "build outputs": 988445531,
+      "the rules' own tools": 51395330,
+      "web page": 0,
+      "per-app copies": 33639038,
+      "shared modules": 60753039,
+      "kernels": 58934896,
+      "snapshots": 0,
+      "native libraries and packages": 776914458,
+      "other outputs": 6808770,
+      "identical copies": 199903226
+    },
+    "web": {
+      "total": 3414066555,
+      "downloads": 784893396,
+      "unpacked repositories": 2207351299,
+      "build outputs": 421821860,
+      "the rules' own tools": 64520783,
+      "web page": 174383848,
+      "per-app copies": 91297255,
+      "shared modules": 91133742,
+      "kernels": 5840,
+      "snapshots": 0,
+      "native libraries and packages": 0,
+      "other outputs": 480392,
+      "identical copies": 207276321
+    }
+  }
+}
