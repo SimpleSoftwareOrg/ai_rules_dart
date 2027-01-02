@@ -237,10 +237,15 @@ Map<String, String> buildChromeEnvironment({
   final browserFile = File(browserBinary);
   final String browserDir = browserFile.parent.path;
   final String repoRoot = browserFile.parent.parent.path;
+  // The libraries of the browser's own architecture.
+  const arm = 'aarch64-linux-gnu';
+  final libDir = Directory('$repoRoot/sysroot/usr/lib/$arm').existsSync()
+      ? arm
+      : 'x86_64-linux-gnu';
   final libDirs = <String>[
     browserDir,
-    '$repoRoot/sysroot/usr/lib/x86_64-linux-gnu',
-    '$repoRoot/sysroot/lib/x86_64-linux-gnu',
+    '$repoRoot/sysroot/usr/lib/$libDir',
+    '$repoRoot/sysroot/lib/$libDir',
   ];
 
   final _Resolved resolved = resolveForwarding(forwarding);

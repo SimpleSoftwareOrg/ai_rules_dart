@@ -1,0 +1,5 @@
+#!/bin/sh
+# The NDK's clang: that of the image with the NDK's files around this program. A later --sysroot wins.
+here=${0%/*}
+here=${here%/bin}
+exec "/usr/bin/${0##*/}" -Wno-unused-command-line-argument -fuse-ld=lld --sysroot="$here/sysroot" -resource-dir "$here/lib/clang/21" "$@"

@@ -1,4 +1,5 @@
 """Tests of mac_tool.py in the image, on files made here: nothing of Apple is needed. Run by image_test.py."""
+import glob
 import os
 import plistlib
 import re
@@ -15,6 +16,9 @@ XCODE = {
     "Developer/Platforms/iPhoneSimulator.platform/Info.plist": {"DefaultProperties": {"DEFAULT_COMPILER": "a.b"}},
     "Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk/System/Library/CoreServices/SystemVersion.plist": {
         "ProductVersion": "27.3", "ProductBuildVersion": "24C60"},
+    "Developer/Platforms/MacOSX.platform/Info.plist": {"DefaultProperties": {"DEFAULT_COMPILER": "a.b"}},
+    "Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/CoreServices/SystemVersion.plist": {
+        "ProductVersion": "27.3", "ProductBuildVersion": "26E1"},
 }
 # Enough of libSystem to link: the name that every program needs. Written for this test.
 TBD = """--- !tapi-tbd
@@ -43,7 +47,7 @@ class MacToolTest(unittest.TestCase):
         os.chdir(self.dir)
         for path, content in XCODE.items():
             self.write("Xcode/" + path, plistlib.dumps(content, fmt=plistlib.FMT_BINARY))
-        self.env = dict(os.environ, DEVELOPER_DIR=self.dir + "/Xcode/Developer", MAC_OS_BUILD="26E1")
+        self.env = dict(os.environ, DEVELOPER_DIR=self.dir + "/Xcode/Developer", MAC_OS_BUILD="26E1", FLUTTER_CONTAINER_PROJECT=self.dir)
 
     def write(self, path, data):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -89,8 +93,8 @@ class MacToolTest(unittest.TestCase):
         self.write("A.storyboard", "<document/>")
         os.mkdir("out")
         self.run_tool(*compile, "A.storyboard", refused="flutter-container storyboards")
-        (key,) = os.listdir("project/build/flutter_container/storyboards")
-        wanted = "project/build/flutter_container/storyboards/" + key
+        (key,) = os.listdir("project/build/flutter_container/.state/storyboards")
+        wanted = "project/build/flutter_container/.state/storyboards/" + key
         self.assertEqual(self.read(wanted + "/A.storyboard"), b"<document/>")
         self.assertEqual(self.read(wanted + "/flags").decode().split("\n")[:2], ["--minimum-deployment-target", "15.0"])
         # What the Mac makes of it is used, and for this content and these flags only.
@@ -152,6 +156,43 @@ class MacToolTest(unittest.TestCase):
                       "--target-device", "iphone", "--target-device", "ipad", "--output-partial-info-plist", "p.plist", "A.xcassets")
         self.assertGreater(os.path.getsize("out/Assets.car"), 0)
         plistlib.loads(self.read("p.plist"))
+
+    def test_catalog_for_macos(self):
+        for size in (16, 32, 1024):
+            self.write("A.xcassets/AppIcon.appiconset/%d.png" % size, png(size))
+        self.write("A.xcassets/AppIcon.appiconset/Contents.json",
+                   '{"images": [%s]}' % ", ".join('{"filename": "%d.png"}' % n for n in (16, 32, 1024)))
+        os.makedirs("out")
+        self.run_tool("/usr/bin/xcrun", "actool", "--compile", "out", "--platform", "macosx", "--minimum-deployment-target", "12.0",
+                      "--app-icon", "AppIcon", "--output-partial-info-plist", "p.plist", "A.xcassets")
+        icns = self.read("out/AppIcon.icns")
+        self.assertEqual((icns[:4], struct.unpack(">I", icns[4:8])[0]), (b"icns", len(icns)))
+        parts, at = {}, 8
+        while at < len(icns):
+            kind, size = struct.unpack_from(">4sI", icns, at)
+            parts[kind], at = icns[at + 8:at + size], at + size
+        self.assertEqual(parts, {b"ic10": png(1024), b"ic11": png(32), b"icp4": png(16), b"icp5": png(32)})
+        self.assertEqual(plistlib.loads(self.read("p.plist")), {"CFBundleIconFile": "AppIcon", "CFBundleIconName": "AppIcon"})
+
+    def test_menu_of_macos(self):
+        menus = glob.glob("/opt/mac_tools/menus/*/MainMenu.xib")
+        self.assertEqual(len(menus), 2)
+        command = ["/usr/bin/xcrun", "ibtool", "--minimum-deployment-target", "12.0", "--compile", "out.nib", "MainMenu.xib"]
+        for path in menus:
+            xib = self.read(path)
+            self.write("MainMenu.xib", xib)
+            self.run_tool(*command)
+            self.assertEqual(self.read("out.nib"), self.read(path.replace(".xib", ".nib")))
+            # A name so long that its length takes two bytes.
+            name = "Tea & " + "x" * 150
+            self.write("MainMenu.xib", xib.replace(b"APP_NAME", name.replace("&", "&amp;").encode()).replace(b'"Runner"', b'"tea"'))
+            self.run_tool(*command)
+            made = self.read("out.nib")
+            self.assertIn(b"About " + name.encode(), made)
+            self.assertNotIn(b"APP_NAME", made)
+            self.assertNotIn(b"Runner", made)
+            self.write("MainMenu.xib", xib.replace(b"</document>", b"<!-- --></document>"))
+            self.run_tool(*command, refused="MainMenu.xib")
 
     def test_entitlements(self):
         self.write("e.plist", plistlib.dumps({"get-task-allow": True}))
