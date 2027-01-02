@@ -664,4 +664,65 @@ void main() {
       );
     });
   });
+
+  group('extractPlatformAnnotations', () {
+    const imports =
+        "import 'package:flutter_test/flutter_test.dart';\n"
+        'void main() {}\n';
+
+    test('reads the selector and the reason', () {
+      expect(
+        extractPlatformAnnotations(
+          "@TestOn('browser && !js')\n@Skip('not yet')\n$imports",
+        ),
+        {'testOn': 'browser && !js', 'skip': 'not yet'},
+      );
+    });
+
+    test('a Skip without a reason is true', () {
+      expect(extractPlatformAnnotations('@Skip()\n$imports'), {'skip': true});
+    });
+
+    test('a file without them has neither', () {
+      expect(
+        extractPlatformAnnotations("@Tags(['a'])\n$imports"),
+        isEmpty,
+      );
+    });
+
+    test('joins adjacent strings and takes a trailing comma', () {
+      expect(
+        extractPlatformAnnotations("@Skip('a '\n 'b',)\n$imports"),
+        {'skip': 'a b'},
+      );
+    });
+
+    test('the Skip of another library does not count', () {
+      expect(
+        extractPlatformAnnotations(
+          "@p.Skip('x')\nimport 'package:other/other.dart' as p;\n$imports",
+        ),
+        isEmpty,
+      );
+    });
+
+    test('refuses what has no value in the source, and a second one', () {
+      for (final (String annotations, String message) in [
+        ('@TestOn(kWhere)', 'Expected a String literal.'),
+        (r"@Skip('$why')", 'Expected a String literal.'),
+        ("@TestOn('vm')\n@TestOn('js')", 'Only a single TestOn may be used.'),
+      ]) {
+        expect(
+          () => extractPlatformAnnotations('$annotations\n$imports'),
+          throwsA(
+            isA<TagsParseException>().having(
+              (e) => e.message,
+              'message',
+              message,
+            ),
+          ),
+        );
+      }
+    });
+  });
 }

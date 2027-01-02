@@ -10,28 +10,40 @@
 /// it imports applies to nothing.
 ///
 /// Usage: `extract_library_tags <test.dart> <tags.json>`, writing
-/// `{"tags": [...]}` (sorted, so the output bytes are deterministic).
+/// `{"tags": [...]}` (sorted, so the output bytes are deterministic). With a
+/// third argument `--platform`, the output also holds the file's `@TestOn` as
+/// `"testOn"` and its `@Skip` as `"skip"` (the reason, or `true`), for a runner
+/// that decides before it loads the file, as `test_core`'s loader does.
 library;
 
 import 'dart:convert';
 import 'dart:io';
 
 void main(List<String> args) {
-  if (args.length != 2) {
+  final bool platform = args.length == 3 && args[2] == '--platform';
+  if (args.length != 2 && !platform) {
     stderr.writeln(
-      'extract_library_tags: usage: extract_library_tags <test.dart> <tags.json>',
+      'extract_library_tags: usage: '
+      'extract_library_tags <test.dart> <tags.json> [--platform]',
     );
     exit(64);
   }
   late final Set<String> tags;
+  late final Map<String, Object> platformAnnotations;
   try {
-    tags = extractLibraryTags(File(args[0]).readAsStringSync());
+    final String source = File(args[0]).readAsStringSync();
+    tags = extractLibraryTags(source);
+    platformAnnotations = platform
+        ? extractPlatformAnnotations(source)
+        : const {};
   } on TagsParseException catch (e) {
     stderr.writeln('extract_library_tags: ${args[0]}:${e.line}: ${e.message}');
     exit(1);
   }
   final List<String> sorted = tags.toList()..sort();
-  File(args[1]).writeAsStringSync('${json.encode({'tags': sorted})}\n');
+  File(args[1]).writeAsStringSync(
+    '${json.encode({'tags': sorted, ...platformAnnotations})}\n',
+  );
 }
 
 /// A `@Tags(...)` annotation holding something `test_core`'s `parseMetadata`
@@ -67,6 +79,94 @@ final class TagsParseException implements Exception {
 /// `@p.Tags` for another library's `p`) is skipped over, strings and comments
 /// included.
 Set<String> extractLibraryTags(String source) {
+  final found = <String>[];
+  for (final _Annotation tags in _only(source, 'Tags')) {
+    found.addAll(_parseTagsAnnotation(source, tags.at, tags.nameEnd));
+  }
+  return found.toSet();
+}
+
+/// The file's `@TestOn` and `@Skip`, as `test_core`'s `parseMetadata` reads
+/// them: `testOn` is the platform selector, `skip` the reason or `true`.
+///
+/// Each is absent when the file has no such annotation. An argument that is
+/// not one plain string literal throws [TagsParseException].
+Map<String, Object> extractPlatformAnnotations(String source) {
+  String? argumentOf(_Annotation annotation) {
+    int j = _skipTrivia(source, annotation.nameEnd);
+    if (j >= source.length || source[j] != '(') return null;
+    j = _skipTrivia(source, j + 1);
+    if (j < source.length && source[j] == ')') return null;
+    final ({int end, String value})? literal = j >= source.length
+        ? null
+        : _parseString(source, j, strict: true);
+    int end = literal == null ? j : _skipTrivia(source, literal.end);
+    if (end < source.length && source[end] == ',') {
+      end = _skipTrivia(source, end + 1);
+    }
+    if (literal == null || end >= source.length || source[end] != ')') {
+      throw TagsParseException(
+        _lineOf(source, j),
+        'Expected a String literal.',
+      );
+    }
+    return literal.value;
+  }
+
+  final result = <String, Object>{};
+  for (final _Annotation testOn in _only(source, 'TestOn')) {
+    final String? selector = argumentOf(testOn);
+    if (selector != null) result['testOn'] = selector;
+  }
+  for (final _Annotation skip in _only(source, 'Skip')) {
+    result['skip'] = argumentOf(skip) ?? true;
+  }
+  return result;
+}
+
+/// An annotation of the file's first directive: the offset of its `@`, and the
+/// one past its dotted name.
+typedef _Annotation = ({int at, int nameEnd});
+
+/// The annotation called [name] that upstream reads, or none. Upstream rejects
+/// a second one before reading it, so this throws [TagsParseException] there.
+Iterable<_Annotation> _only(String source, String name) sync* {
+  final (List<int> candidates, int directives) = _scanToDirective(source);
+  final Set<String> testPrefixes = _testImportPrefixes(source, directives);
+  var seen = false;
+  for (final at in candidates) {
+    final ({int end, List<String> segments}) parsed = _parseDottedName(
+      source,
+      at + 1,
+    );
+    if (parsed.segments.isEmpty || parsed.segments.last != name) continue;
+    if (parsed.segments.length == 1) {
+      // A bare `@Tags`, as upstream resolves it with no import check.
+    } else if (parsed.segments.length == 2 &&
+        testPrefixes.contains(parsed.segments.first)) {
+      // `@p.Tags` through a `package:test` / `package:flutter_test` prefix
+      // import, the libraries whose `Tags` upstream reads.
+    } else {
+      continue;
+    }
+    if (seen) {
+      throw TagsParseException(
+        _lineOf(source, at),
+        'Only a single $name may be used.',
+      );
+    }
+    seen = true;
+    yield (at: at, nameEnd: parsed.end);
+  }
+}
+
+/// Where the annotations before the first directive start, the only ones
+/// upstream reads, and where that directive does. No annotations for a file
+/// without directives.
+///
+/// Their arguments stay unparsed here — whether `@p.Tags` counts depends on
+/// the imports, which textually follow — so each is only skipped over.
+(List<int>, int) _scanToDirective(String source) {
   // A script tag (`#!/usr/bin/env dart`) may open the file; the analyzer's
   // scanner skips it before the first directive, so this scan does too.
   var i = 0;
@@ -74,55 +174,21 @@ Set<String> extractLibraryTags(String source) {
     final int newline = source.indexOf('\n');
     i = newline < 0 ? source.length : newline + 1;
   }
-  // The annotations before the first directive: the only ones upstream reads.
-  // Their arguments stay unparsed here — whether `@p.Tags` counts depends on
-  // the imports below, which textually follow — so each is only skipped over.
   final candidates = <int>[];
-  int directivesStart = source.length;
   while (true) {
     i = _skipTrivia(source, i);
-    if (i >= source.length) return const {};
+    if (i >= source.length) return (const [], source.length);
     if (source[i] == '@') {
       candidates.add(i);
       i = _skipAnnotationTail(source, i);
     } else if (_isDirective(source, i)) {
-      directivesStart = i;
-      break;
+      return (candidates, i);
     } else {
       // A declaration before any directive: the file has no directives, so
       // upstream reads no annotations either.
-      return const {};
+      return (const [], source.length);
     }
   }
-  final Set<String> testPrefixes = _testImportPrefixes(source, directivesStart);
-  final found = <String>[];
-  var seenTags = false;
-  for (final at in candidates) {
-    final ({int end, List<String> segments}) name = _parseDottedName(
-      source,
-      at + 1,
-    );
-    if (name.segments.isEmpty || name.segments.last != 'Tags') continue;
-    if (name.segments.length == 1) {
-      // A bare `@Tags`, as upstream resolves it with no import check.
-    } else if (name.segments.length == 2 &&
-        testPrefixes.contains(name.segments.first)) {
-      // `@p.Tags` through a `package:test` / `package:flutter_test` prefix
-      // import, the libraries whose `Tags` upstream reads.
-    } else {
-      continue;
-    }
-    // Upstream rejects a second `@Tags` before reading it.
-    if (seenTags) {
-      throw TagsParseException(
-        _lineOf(source, at),
-        'Only a single Tags may be used.',
-      );
-    }
-    seenTags = true;
-    found.addAll(_parseTagsAnnotation(source, at, name.end));
-  }
-  return found.toSet();
 }
 
 /// The tags in the `@Tags` annotation at [at] whose dotted name ends at

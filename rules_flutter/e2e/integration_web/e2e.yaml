@@ -3,3 +3,28 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 1
+  - name: a widget test in Chrome runs its tests and names what it skips
+    run: bazel test //:web_widget_test //:skipped_file_test --test_output=all
+    min_tests_executed: 2
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'PASS  a widget shows what the browser says'
+        - 'PASS  runs inside flutter_test_config.dart'
+        - 'SKIP  is skipped (with a reason)'
+        - 'SKIP  (suite) (the whole file)'
+  - name: a failing widget test in Chrome names the Dart line, and a golden file is refused
+    run: bazel test //:web_failing_test --test_output=errors
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Found 0 widgets with text "2"'
+        - 'test/web_failing_test.dart 7:5'
+        - 'golden files are not compared here'
+        - '2 failed'
+  - name: a widget test for the VM alone is refused in Chrome
+    run: bazel test //:vm_only_test --test_output=errors
+    expect:
+      non_zero: true
+      output_contains:
+        - 'test/vm_only_test.dart is @TestOn("vm"), so none of its tests runs in Chrome'

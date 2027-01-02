@@ -443,12 +443,44 @@ def _web_compile_modules(ctx, flutter_sdk_info, wrapped, packages, lib_root, web
         platform_dill = ctx.file._ddc_outline,
         version_defines = version_defines,
     )
-    sdk = {
-        "modules/sdk/" + f.basename: f
-        for f in [ctx.file._ddc_module_loader, ctx.file._ddc_dart_sdk_js, ctx.file._ddc_stack_trace_mapper] +
-                 ([ctx.file._ddc_dart_sdk_js_map] if ctx.attr.source_maps else [])
-    }
     page = ctx.actions.declare_file(ctx.label.name + "_modules/main.dart.js")
+    web_module_page_action(ctx, program, page, native_null_assertions = ctx.attr.native_null_assertions)
+    return struct(
+        builds = [],
+        compile_outputs = [page],
+        compile_copies = [],
+        dart2js_dirs = [],
+        modules = struct(
+            directories = program.modules,
+            sdk = {"modules/sdk/" + f.basename: f for f in web_module_sdk_files(ctx, source_maps = ctx.attr.source_maps)},
+        ),
+    )
+
+def web_module_sdk_files(ctx, source_maps):
+    """The Dart SDK's scripts a page of modules loads from `modules/sdk/`.
+
+    Args:
+        ctx: The rule context, with `WEB_MODULE_ATTRS`.
+        source_maps: Whether the page serves source maps.
+
+    Returns:
+        The list of Files.
+    """
+    return [ctx.file._ddc_module_loader, ctx.file._ddc_dart_sdk_js, ctx.file._ddc_stack_trace_mapper] + (
+        [ctx.file._ddc_dart_sdk_js_map] if source_maps else []
+    )
+
+def web_module_page_action(ctx, program, page, native_null_assertions):
+    """Writes the script that loads a program's modules and starts it.
+
+    The script asks for a module at `modules/` and its path in the runfiles.
+
+    Args:
+        ctx: The rule context, with `WEB_MODULE_ATTRS`.
+        program: What `compile_flutter_web_modules` returned.
+        page: The script to write.
+        native_null_assertions: Whether values from JavaScript are checked for null.
+    """
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
@@ -457,7 +489,7 @@ def _web_compile_modules(ctx, flutter_sdk_info, wrapped, packages, lib_root, web
     args.add("--module-loader=modules/sdk/" + ctx.file._ddc_module_loader.basename)
     args.add("--dart-sdk=modules/sdk/" + ctx.file._ddc_dart_sdk_js.basename)
     args.add("--stack-trace-mapper=modules/sdk/" + ctx.file._ddc_stack_trace_mapper.basename)
-    if ctx.attr.native_null_assertions:
+    if native_null_assertions:
         args.add("--native-non-null-asserts=true")
     args.add_all(program.modules, map_each = _module_page_arg, expand_directories = False)
     ctx.actions.run(
@@ -468,13 +500,6 @@ def _web_compile_modules(ctx, flutter_sdk_info, wrapped, packages, lib_root, web
         mnemonic = "FlutterWebModulePage",
         progress_message = "Writing the script that loads the modules of %{label}",
         toolchain = None,
-    )
-    return struct(
-        builds = [],
-        compile_outputs = [page],
-        compile_copies = [],
-        dart2js_dirs = [],
-        modules = struct(directories = program.modules, sdk = sdk),
     )
 
 def _module_bundle_path(module):
@@ -818,6 +843,58 @@ _WEB_APPLICATION_ATTRS["_sky_engine"] = attr.label(
 # What a module's compile reads besides the sources (`flutter_kernel_module.bzl`).
 _WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS)
 
+# What a rule needs that compiles web modules (`compile_flutter_web_modules`) and a page that loads them.
+WEB_MODULE_ATTRS = {
+    "module_deps": attr.label_list(
+        doc = "Set to `deps` by the rule; leave it unset. The edge a debug build with " +
+              "`debug_compiler = \"dartdevc\"` compiles `deps` into web modules on.",
+        providers = [DartInfo],
+        aspects = [flutter_web_module_aspect],
+        cfg = web_modules_transition,
+    ),
+    "tracks_modules": TRACKS_MODULES_ATTR,
+    "_ddc_outline": attr.label(
+        doc = "The outline of the web's `dart:` libraries the app's modules compile against.",
+        default = Label("@flutter_web_sdk//:web-sdk/kernel/ddc_outline.dill"),
+        allow_single_file = True,
+        cfg = "exec",
+    ),
+    "_ddc_dart_sdk_js": attr.label(
+        doc = "The web SDK's `dart:` libraries as JavaScript, which the modules load.",
+        default = Label("@flutter_web_sdk//:ddc_dart_sdk_js"),
+        allow_single_file = True,
+        cfg = "exec",
+    ),
+    "_ddc_dart_sdk_js_map": attr.label(
+        doc = "The source map of `_ddc_dart_sdk_js`.",
+        default = Label("@flutter_web_sdk//:ddc_dart_sdk_js_map"),
+        allow_single_file = True,
+        cfg = "exec",
+    ),
+    "_ddc_module_loader": attr.label(
+        doc = "The Dart SDK's loader of compiled modules.",
+        default = Label("@flutter_web_sdk//:dart-sdk/lib/dev_compiler/ddc/ddc_module_loader.js"),
+        allow_single_file = True,
+        cfg = "exec",
+    ),
+    "_ddc_stack_trace_mapper": attr.label(
+        doc = "The Dart SDK's script that names Dart sources in a stack trace.",
+        default = Label("@flutter_web_sdk//:dart-sdk/lib/dev_compiler/web/dart_stack_trace_mapper.js"),
+        allow_single_file = True,
+        cfg = "exec",
+    ),
+    "_web_module_page_tool": attr.label(
+        doc = "Tool that writes the script that loads an app's modules.",
+        default = Label("@rules_dart//dart/internal:web_module_page_tool"),
+        executable = True,
+        cfg = "exec",
+    ),
+    "_allowlist_function_transition": attr.label(
+        doc = "Function-transition allowlist the `module_deps` edge's transition requires.",
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+}
+
 def _flutter_web_bundle_initializer(deps = None, track_widget_creation = None, **_kwargs):
     # `module_deps` is `deps` on another edge (see `web_modules_transition`), whoever declares the target.
     return {"module_deps": deps, "tracks_modules": True if track_widget_creation == None else track_widget_creation}
@@ -825,7 +902,7 @@ def _flutter_web_bundle_initializer(deps = None, track_widget_creation = None, *
 flutter_web_bundle = rule(
     implementation = _flutter_web_bundle_impl,
     initializer = _flutter_web_bundle_initializer,
-    attrs = dict(_WEB_APPLICATION_ATTRS, **{
+    attrs = dict(_WEB_APPLICATION_ATTRS | WEB_MODULE_ATTRS, **{
         "debug_compiler": attr.string(
             doc = "Experimental. What a debug build compiles with. \"same\" is what " +
                   "`compiler` says: one whole-program compile, as in a release. " +
@@ -842,55 +919,7 @@ flutter_web_bundle = rule(
             default = "auto",
             values = WEB_DEBUG_COMPILERS,
         ),
-        "module_deps": attr.label_list(
-            doc = "Set to `deps` by the rule; leave it unset. The edge a debug build with " +
-                  "`debug_compiler = \"dartdevc\"` compiles `deps` into web modules on.",
-            providers = [DartInfo],
-            aspects = [flutter_web_module_aspect],
-            cfg = web_modules_transition,
-        ),
-        "tracks_modules": TRACKS_MODULES_ATTR,
         "_web_debug_compiler": WEB_DEBUG_COMPILER_ATTR,
-        "_ddc_outline": attr.label(
-            doc = "The outline of the web's `dart:` libraries the app's modules compile against.",
-            default = Label("@flutter_web_sdk//:web-sdk/kernel/ddc_outline.dill"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_dart_sdk_js": attr.label(
-            doc = "The web SDK's `dart:` libraries as JavaScript, which the modules load.",
-            default = Label("@flutter_web_sdk//:ddc_dart_sdk_js"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_dart_sdk_js_map": attr.label(
-            doc = "The source map of `_ddc_dart_sdk_js`.",
-            default = Label("@flutter_web_sdk//:ddc_dart_sdk_js_map"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_module_loader": attr.label(
-            doc = "The Dart SDK's loader of compiled modules.",
-            default = Label("@flutter_web_sdk//:dart-sdk/lib/dev_compiler/ddc/ddc_module_loader.js"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_stack_trace_mapper": attr.label(
-            doc = "The Dart SDK's script that names Dart sources in a stack trace.",
-            default = Label("@flutter_web_sdk//:dart-sdk/lib/dev_compiler/web/dart_stack_trace_mapper.js"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_web_module_page_tool": attr.label(
-            doc = "Tool that writes the script that loads an app's modules.",
-            default = Label("@rules_dart//dart/internal:web_module_page_tool"),
-            executable = True,
-            cfg = "exec",
-        ),
-        "_allowlist_function_transition": attr.label(
-            doc = "Function-transition allowlist the `module_deps` edge's transition requires.",
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
-        ),
         "compiler": attr.string(
             doc = "Web compiler: 'dart2wasm' (default) or 'dart2js'.",
             default = "dart2wasm",

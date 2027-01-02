@@ -90,6 +90,7 @@
 @rules_flutter//flutter/private/tools:flutter_integration_test_runner_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_test_coverage_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_test_runner_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:flutter_web_test_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:generate_asset_manifest_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:ios_simulator_boot_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:ios_store_check_test	Dart unit test over a temporary directory; no CLI spawn
