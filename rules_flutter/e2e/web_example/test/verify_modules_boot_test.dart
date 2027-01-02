@@ -134,7 +134,7 @@ Future<void> _serve(
   String bundle,
   void Function(String) fail,
 ) async {
-  final path = request.uri.path;
+  final path = Uri.decodeFull(request.uri.path);
   final file = File('$bundle${path == '/' ? '/index.html' : path}');
   if (file.existsSync()) {
     final type = file.path.split('.').last;
