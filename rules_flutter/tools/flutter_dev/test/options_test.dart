@@ -89,7 +89,8 @@ void main() {
 
   test('--bazel-reload-compiler: two values, kept for the launch configurations when given', () {
     final none = Options.parse(<String>['run', '--bazel-target=//:app']);
-    expect(none.reloadCompiler, defaultReloadCompiler);
+    expect(none.reloadCompiler, ReloadCompiler.rules);
+    expect(none.givenReloadCompiler, isNull);
     expect(none.ownFlags, <String>['--bazel-target=//:app']);
     for (final ReloadCompiler c in ReloadCompiler.values) {
       final flag = '--bazel-reload-compiler=${c.name}';

@@ -1,10 +1,10 @@
 /// Gives the stock tool the rules' reload compiler in place of its own compile server
-/// (`--bazel-reload-compiler=rules`).
+/// (`--bazel-reload-compiler=rules`, the default).
 ///
 /// The stock tool starts the file named by its hidden `--frontend-server-starter-path` with `dart`
 /// and hands it the arguments and the pipes of its compile server. That file is the starter below,
-/// which becomes the compiler Bazel built. Where the compiler cannot be used the stock one is, and
-/// one line says why.
+/// which becomes the compiler Bazel built. Where the compiler cannot be used the stock one is. One
+/// line says why when something failed, or when the command line asked for the rules' compiler.
 library;
 
 import 'dart:convert';
@@ -12,13 +12,24 @@ import 'dart:io';
 
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/options.dart';
+import 'package:flutter_dev/src/reload_compiler_versions.dart';
 import 'package:rules_dart_ide/rules_dart_ide.dart' show BuildOutputs;
 
 /// The stock tool's option for the file it starts in place of its compile server.
 const String starterOption = '--frontend-server-starter-path';
 
-/// Why a session with [options] cannot use the rules' compiler, or null when it can.
-String? sessionReason(Options options) {
+/// Why a session uses the stock compile server; [failed] when it could have had the rules' one.
+typedef StockReason = ({String why, bool failed});
+
+/// The Dart version of the stock SDK at [flutterRoot], or null when it does not say.
+String? stockDartVersion(String flutterRoot) {
+  final file = File('$flutterRoot/bin/cache/dart-sdk/version');
+  return file.existsSync() ? file.readAsStringSync().trim() : null;
+}
+
+/// Why a session with [options] and a stock tool of [dartVersion] cannot use the rules' compiler,
+/// or null when it can. Bazel is not asked for the compiler then.
+String? sessionReason(Options options, String? dartVersion) {
   if (options.command == 'attach') {
     return 'stock `flutter attach` has no option for another one';
   }
@@ -30,8 +41,13 @@ String? sessionReason(Options options) {
   if (options.hasOption(starterOption)) {
     return 'the command line names its own ($starterOption)';
   }
+  if (!reloadCompilerVersions.contains(dartVersion))
+    return _noneFor(dartVersion);
   return null;
 }
+
+String _noneFor(String? dartVersion) =>
+    'the rules have none for Dart ${dartVersion ?? '(unknown)'}';
 
 /// The reload compiler of the rules, as [reloadCompilerTarget] describes it.
 class ReloadCompilerInfo {
@@ -66,6 +82,8 @@ class ReloadCompilerInfo {
 class ReloadStarter {
   ReloadStarter._(this._dir);
 
+  static const _folder = 'reload_compiler';
+
   final String _dir;
 
   /// The file for [starterOption].
@@ -74,45 +92,63 @@ class ReloadStarter {
   /// Whether the stock tool has started the rules' compiler since [write].
   bool get started => File('$_dir/started').existsSync();
 
+  /// Whether an earlier session of this project had the compiler for [dartVersion] and it is still
+  /// there, so that Bazel has nothing to fetch or to compile, as a rule.
+  static bool isBuilt(String toolDir, String dartVersion) {
+    try {
+      final written = jsonDecode(
+        File('$toolDir/$_folder/starter.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      return written['dartVersion'] == dartVersion &&
+          File(written['compiler']! as String).existsSync();
+    } on Object {
+      return false;
+    }
+  }
+
   /// Writes the starter of the compiler [info] for the stock SDK at [flutterRoot] into [toolDir].
+  /// With [quiet] it does not say when it starts the stock compiler for a web device.
   ///
   /// Returns the starter, or the reason why the compiler does not run here: it is started once,
   /// without a program to compile.
-  static Future<({ReloadStarter? starter, String? reason})> write({
+  static Future<({ReloadStarter? starter, StockReason? reason})> write({
     required ReloadCompilerInfo? info,
     required String flutterRoot,
     required String toolDir,
     required Map<String, String> environment,
+    required bool quiet,
   }) async {
     if (info == null) {
       return (
         starter: null,
-        reason:
-            'Bazel left out $reloadCompilerTarget, which builds the one of the rules',
+        reason: (
+          why:
+              'Bazel left out $reloadCompilerTarget, which builds the one of the rules',
+          failed: false,
+        ),
       );
     }
     final String? built = info.path;
     if (built == null) {
       return (
         starter: null,
-        reason:
-            'the rules have none for Dart ${info.dartVersion ?? '(unknown)'}',
+        reason: (why: _noneFor(info.dartVersion), failed: false),
       );
     }
     final dartSdk = '$flutterRoot/bin/cache/dart-sdk';
-    final versionFile = File('$dartSdk/version');
-    final String? stockVersion = versionFile.existsSync()
-        ? versionFile.readAsStringSync().trim()
-        : null;
+    final String? stockVersion = stockDartVersion(flutterRoot);
     if (stockVersion != info.dartVersion) {
       return (
         starter: null,
-        reason:
-            'the one of the rules is for Dart ${info.dartVersion}, and the stock tool has '
-            'Dart ${stockVersion ?? '(unknown)'}',
+        reason: (
+          why:
+              'the one of the rules is for Dart ${info.dartVersion}, and the stock tool has '
+              'Dart ${stockVersion ?? '(unknown)'}',
+          failed: false,
+        ),
       );
     }
-    final dir = '$toolDir/reload_compiler';
+    final dir = '$toolDir/$_folder';
     try {
       Directory(dir).createSync(recursive: true);
       final String compiler = Platform.isWindows ? _copied(built, dir) : built;
@@ -125,13 +161,18 @@ class ReloadStarter {
         environment,
       );
       if (fault != null) {
-        return (starter: null, reason: 'the one of the rules $fault');
+        return (
+          starter: null,
+          reason: (why: 'the one of the rules $fault', failed: true),
+        );
       }
       final starter = ReloadStarter._(dir);
       final marker = File('$dir/started');
       if (marker.existsSync()) marker.deleteSync();
       File('$dir/starter.json').writeAsStringSync(
         jsonEncode(<String, Object?>{
+          'dartVersion': stockVersion,
+          'quiet': quiet,
           'runtime': runtime,
           'compiler': compiler,
           'stock': '$dartSdk/bin/snapshots/frontend_server_aot.dart.snapshot',
@@ -140,7 +181,10 @@ class ReloadStarter {
       File(starter.path).writeAsStringSync(starterSource);
       return (starter: starter, reason: null);
     } on FileSystemException catch (e) {
-      return (starter: null, reason: 'the one of the rules is not usable: $e');
+      return (
+        starter: null,
+        reason: (why: 'the one of the rules is not usable: $e', failed: true),
+      );
     }
   }
 }
@@ -197,8 +241,8 @@ Future<String?> _fault(
 /// Windows has no such call: there the starter waits for the compiler, which ends, as the stock
 /// one does, when the stock tool closes its input.
 const String starterSource = r'''
-// Written by flutter_dev: starts the reload compiler of the rules (--bazel-reload-compiler=rules)
-// in place of the stock compile server.
+// Written by flutter_dev: starts the reload compiler of the rules in place of the stock compile
+// server (--bazel-reload-compiler=stock: without it).
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -208,14 +252,15 @@ Future<void> main(List<String> args) async {
     File.fromUri(Platform.script.resolve('starter.json')).readAsStringSync(),
   ) as Map<String, Object?>;
   final String compiler = paths['compiler']! as String;
-  final String? reason = args.contains('--target=dartdevc')
+  final bool web = args.contains('--target=dartdevc');
+  final String? reason = web
       ? 'the rules have none for a web device'
       : File(compiler).existsSync()
       ? null
       : '$compiler is gone';
   if (reason == null) {
     File.fromUri(Platform.script.resolve('started')).writeAsStringSync('$pid');
-  } else {
+  } else if (!web || paths['quiet'] != true) {
     stderr.writeln('flutter_dev: the stock compile server is used: $reason.');
     await stderr.flush();
   }

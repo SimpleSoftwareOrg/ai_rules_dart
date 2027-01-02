@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:flutter_dev/flutter_dev.dart';
 import 'package:flutter_dev/src/bazel.dart' show reloadCompilerTarget;
 import 'package:flutter_dev/src/reload_compiler.dart';
+import 'package:flutter_dev/src/reload_compiler_versions.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -190,6 +191,46 @@ String _events(Map<(String, String), List<String>> groups) {
   });
   return lines.map(jsonEncode).join('\n');
 }
+
+/// What Bazel 9 writes for a target that it leaves out because of [cause], a target below it.
+List<String> _leftOut(String target, String cause, String description) =>
+    <String>[
+      for (final event in <Map<String, Object?>>[
+        {
+          'id': {
+            'configuredLabel': {
+              'label': cause,
+              'configuration': {'id': '4f73'},
+            },
+          },
+          'aborted': {
+            'reason': 'ANALYSIS_FAILURE',
+            'description': description,
+          },
+        },
+        {
+          'id': {
+            'targetConfigured': {'label': target},
+          },
+          'aborted': {'reason': 'ANALYSIS_FAILURE'},
+        },
+        {
+          'id': {
+            'targetConfigured': {'label': target},
+          },
+          'children': [
+            {
+              'configuredLabel': {
+                'label': cause,
+                'configuration': {'id': '4f73'},
+              },
+            },
+          ],
+          'aborted': {'reason': 'ANALYSIS_FAILURE'},
+        },
+      ])
+        jsonEncode(event),
+    ];
 
 void main() {
   setUp(() {
@@ -1497,47 +1538,7 @@ cp ${tmp.path}/bep_multi.json "\$out"
       }),
     ];
 
-    /// What Bazel 9 writes for a target that it leaves out because of [cause], a target below it.
-    List<String> leftOut(String target, String cause, String description) =>
-        <String>[
-          for (final event in <Map<String, Object?>>[
-            {
-              'id': {
-                'configuredLabel': {
-                  'label': cause,
-                  'configuration': {'id': '4f73'},
-                },
-              },
-              'aborted': {
-                'reason': 'ANALYSIS_FAILURE',
-                'description': description,
-              },
-            },
-            {
-              'id': {
-                'targetConfigured': {'label': target},
-              },
-              'aborted': {'reason': 'ANALYSIS_FAILURE'},
-            },
-            {
-              'id': {
-                'targetConfigured': {'label': target},
-              },
-              'children': [
-                {
-                  'configuredLabel': {
-                    'label': cause,
-                    'configuration': {'id': '4f73'},
-                  },
-                },
-              ],
-              'aborted': {'reason': 'ANALYSIS_FAILURE'},
-            },
-          ])
-            jsonEncode(event),
-        ];
-
-    List<String> noProfile() => leftOut(
+    List<String> noProfile() => _leftOut(
       '//:phone',
       '//device:profile',
       "no such package 'device': BUILD file not found in any of the following directories. "
@@ -1604,7 +1605,7 @@ exit 0
         <String>['--all'],
         <String>[
           ...built('//:app'),
-          ...leftOut(
+          ..._leftOut(
             '//:phone',
             '//:phone_app',
             'in ios_application rule //:phone_app: \nTraceback (most recent call last):\n'
@@ -1631,7 +1632,7 @@ exit 0
             'workspaceInfo': {'localExecRoot': execRoot},
           }),
           ...noProfile(),
-          ...leftOut('//:app', '//:app', 'no'),
+          ..._leftOut('//:app', '//:app', 'no'),
         ],
       );
       expect(result.code, 1, reason: result.err);
@@ -2315,11 +2316,17 @@ esac
     late String dart;
     late String starter;
 
+    /// A Dart version the rules have a compiler for.
+    final String dartVersion = reloadCompilerVersions.first;
+
     /// What the build says about the compiler.
-    void built({String? path = compiler, String? version = '3.13.5'}) {
+    void built({String? path = compiler, String? version}) {
       _write(
         '$execRoot/$json',
-        jsonEncode(<String, Object?>{'compiler': path, 'dartVersion': version}),
+        jsonEncode(<String, Object?>{
+          'compiler': path,
+          'dartVersion': version ?? dartVersion,
+        }),
       );
     }
 
@@ -2328,7 +2335,7 @@ esac
       starter = '$ws/.dart_tool/flutter_dev/reload_compiler/starter.dart';
       built();
       _write('$execRoot/$compiler', 'snapshot');
-      _write('$dart/version', '3.13.5\n');
+      _write('$dart/version', '$dartVersion\n');
       _write('$dart/bin/dartaotruntime', '''
 #!/bin/sh
 echo "runtime \$*" >> $_log
@@ -2351,8 +2358,8 @@ cat > /dev/null
 #!/bin/sh
 case "\$*" in *:reload_compiler)
   echo "bazel \$*" >> $_log
-  if [ -f ${tmp.path}/reload_fails ]; then exit 1; fi
   for a in "\$@"; do case "\$a" in --build_event_json_file=*) cp ${tmp.path}/bep_reload.json "\${a#*=}";; esac; done
+  if [ -f ${tmp.path}/reload_fails ]; then exit \$(cat ${tmp.path}/reload_fails); fi
   exit;;
 esac
 exec ${tmp.path}/bazel_others "\$@"
@@ -2388,29 +2395,31 @@ if [ -f ${tmp.path}/fail ]; then exit 1; fi
     }
 
     const run = <String>['run', '-d', 'linux', '--bazel-no-restart'];
-    const wanted = '--bazel-reload-compiler=rules';
+    const rules = '--bazel-reload-compiler=rules';
+    const stock = '--bazel-reload-compiler=stock';
+    final first =
+        'flutter_dev: the first session with Dart $dartVersion builds the reload compiler of the '
+        'rules: Bazel fetches its sources and compiles them, which takes some minutes. '
+        '$stock starts without it.';
+    String stockBecause(String why) =>
+        'flutter_dev: the stock compile server is used: $why.';
 
-    test('without the option, or with the stock one, nothing of it is built, said or passed', () async {
-      for (final args in <List<String>>[
-        run,
-        <String>[...run, '--bazel-reload-compiler=stock'],
-      ]) {
-        final _Reload s = await session(args);
-        expect(s.code, 0);
-        expect(
-          s.stock,
-          'flutter run --no-pub --use-application-binary $execRoot/bazel-out/k8-dbg/bin/app.apk '
-          '--target lib/main.dart --flavor dev '
-          '--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill $_appDefines -d linux',
-        );
-        expect(s.said, isEmpty);
-        expect(s.asked, isFalse);
-        expect(Directory(p.dirname(starter)).existsSync(), isFalse);
-      }
+    test('with the stock one, nothing of it is built, said or passed', () async {
+      final _Reload s = await session(<String>[...run, stock]);
+      expect(s.code, 0);
+      expect(
+        s.stock,
+        'flutter run --no-pub --use-application-binary $execRoot/bazel-out/k8-dbg/bin/app.apk '
+        '--target lib/main.dart --flavor dev '
+        '--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill $_appDefines -d linux',
+      );
+      expect(s.said, isEmpty);
+      expect(s.asked, isFalse);
+      expect(Directory(p.dirname(starter)).existsSync(), isFalse);
     });
 
-    test('with it, the stock tool gets the starter of the compiler Bazel built, and the rest as before', () async {
-      final _Reload s = await session(<String>[...run, wanted]);
+    test('by default the stock tool gets the starter of the compiler Bazel built, and the rest as before', () async {
+      final _Reload s = await session(run);
       expect(s.code, 0);
       expect(
         s.stock,
@@ -2419,18 +2428,25 @@ if [ -f ${tmp.path}/fail ]; then exit 1; fi
         '--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill '
         '--frontend-server-starter-path $starter $_appDefines -d linux',
       );
-      expect(s.said.single, contains('($execRoot/$compiler)'));
+      expect(s.said, <Object>[first, contains('($execRoot/$compiler)')]);
       expect(File(starter).readAsStringSync(), starterSource);
       expect(
         jsonDecode(
           File('${p.dirname(starter)}/starter.json').readAsStringSync(),
         ),
         <String, Object?>{
+          'dartVersion': dartVersion,
+          'quiet': true,
           'runtime': '$dart/bin/dartaotruntime',
           'compiler': '$execRoot/$compiler',
           'stock': '$dart/bin/snapshots/frontend_server_aot.dart.snapshot',
         },
       );
+
+      // The next session has nothing to wait for, until `bazel clean` or another Dart version.
+      expect((await session(run)).said, hasLength(1));
+      File('$execRoot/$compiler').deleteSync();
+      expect((await session(run)).said, contains(first));
     });
 
     final cases =
@@ -2468,16 +2484,29 @@ if [ -f ${tmp.path}/fail ]; then exit 1; fi
             reason: 'a session with --no-hot has no hot reload',
             asks: false,
           ),
-          'a Dart version the rules have none for': (
+          'a Dart version without a patch': (
             args: run,
-            given: () => built(path: null),
-            reason: 'the rules have none for Dart 3.13.5',
+            given: () => _write('$dart/version', '3.12.9\n'),
+            reason: 'the rules have none for Dart 3.12.9',
+            asks: false,
+          ),
+          'a stock tool that names no Dart version': (
+            args: run,
+            given: () => File('$dart/version').deleteSync(),
+            reason: 'the rules have none for Dart (unknown)',
+            asks: false,
+          ),
+          'a toolchain of another Dart version, without a compiler': (
+            args: run,
+            given: () => built(path: null, version: '3.12.9'),
+            reason: 'the rules have none for Dart 3.12.9',
             asks: true,
           ),
-          'a stock tool with another Dart': (
+          'a toolchain of another Dart version': (
             args: run,
-            given: () => _write('$dart/version', '3.14.3\n'),
-            reason: 'the one of the rules is for Dart 3.13.5, and the stock tool has Dart 3.14.3',
+            given: () => built(version: '9.8.7'),
+            reason:
+                'the one of the rules is for Dart 9.8.7, and the stock tool has Dart $dartVersion',
             asks: true,
           ),
           'a build that leaves it out (--build_tag_filters=-manual)': (
@@ -2490,60 +2519,142 @@ if [ -f ${tmp.path}/fail ]; then exit 1; fi
                 'Bazel left out $reloadCompilerTarget, which builds the one of the rules',
             asks: true,
           ),
-          'a build that fails': (
-            args: run,
-            given: () => _write('${tmp.path}/reload_fails', ''),
-            reason: 'the one of the rules did not build, see above',
-            asks: true,
-          ),
-          'a compiler that does not run here': (
-            args: run,
-            given: () => _write('${tmp.path}/runtime_fails', ''),
-            reason: 'the one of the rules does not run here (exit code 255: Wrong full snapshot version)',
-            asks: true,
-          ),
-          'a runtime that does not start': (
-            args: run,
-            given: () => File('$dart/bin/dartaotruntime').deleteSync(),
-            reason: 'the one of the rules does not start: No such file or directory',
-            asks: true,
-          ),
         };
     for (final MapEntry(key: name, value: c) in cases.entries) {
       test(
-        '$name: the stock one, as without the option, and a line says why',
+        '$name: the stock one; only a command line that asked for the other hears why',
         () async {
+          final _Reload wanted = await session(<String>[...c.args, stock]);
           c.given();
-          final _Reload plain = await session(c.args);
-          final _Reload s = await session(<String>[...c.args, wanted]);
+          final _Reload s = await session(c.args);
           expect(s.code, 0);
-          expect(s.stock, plain.stock);
-          expect(s.said, <String>[
-            'flutter_dev: the stock compile server is used: ${c.reason}.',
-          ]);
+          expect(s.stock, wanted.stock);
+          expect(s.said, <String>[if (c.asks) first]);
           expect(s.asked, c.asks);
+          final _Reload asked = await session(<String>[...c.args, rules]);
+          expect(asked.code, 0);
+          expect(asked.stock, wanted.stock);
+          expect(asked.said.last, stockBecause(c.reason));
         },
       );
     }
 
+    final failures =
+        <String, ({void Function() given, String reason, bool remembered})>{
+          'a fetch that fails': (
+            given: () {
+              _write('${tmp.path}/reload_fails', '1');
+              _write(
+                '${tmp.path}/bep_reload.json',
+                <String>[
+                  _events(<(String, String), List<String>>{}),
+                  ..._leftOut(
+                    '@@rules+//flutter/private:reload_compiler',
+                    '@@sources+//:sources',
+                    'no such package: Error downloading [https://example.com]',
+                  ),
+                ].join('\n'),
+              );
+            },
+            reason:
+                'Bazel could not fetch or analyze the one of the rules: '
+                'no such package: Error downloading [https://example.com]',
+            remembered: true,
+          ),
+          'a compile error': (
+            given: () => _write('${tmp.path}/reload_fails', '1'),
+            reason: 'the one of the rules did not build, see above',
+            remembered: true,
+          ),
+          'a build that Bazel gave up': (
+            given: () => _write('${tmp.path}/reload_fails', '37'),
+            reason: 'the one of the rules did not build, see above',
+            remembered: false,
+          ),
+          'a compiler that does not run here': (
+            given: () => _write('${tmp.path}/runtime_fails', ''),
+            reason: 'the one of the rules does not run here (exit code 255: Wrong full snapshot version)',
+            remembered: false,
+          ),
+          'a runtime that does not start': (
+            given: () => File('$dart/bin/dartaotruntime').deleteSync(),
+            reason: 'the one of the rules does not start: No such file or directory',
+            remembered: false,
+          ),
+        };
+    for (final MapEntry(key: name, value: f) in failures.entries) {
+      test(
+        '$name: the session has the stock one, and a line says why',
+        () async {
+          final _Reload wanted = await session(<String>[...run, stock]);
+          f.given();
+          final _Reload s = await session(run);
+          expect(s.code, 0);
+          expect(s.stock, wanted.stock);
+          expect(s.said, <String>[
+            first,
+            '${stockBecause(f.reason)} $stock does not try the other one.',
+          ]);
+
+          // A long attempt is not made again at every start, unless the command line asks.
+          final _Reload next = await session(run);
+          expect(next.stock, wanted.stock);
+          expect(next.asked, !f.remembered);
+          expect(next.said, hasLength(f.remembered ? 1 : 2));
+          if (f.remembered) expect(next.said.single, contains(rules));
+          final _Reload asked = await session(<String>[...run, rules]);
+          expect(asked.asked, isTrue);
+          expect(asked.stock, wanted.stock);
+          expect(asked.said.last, stockBecause(f.reason));
+        },
+      );
+    }
+
+    test(
+      'a compiler that builds again after a failure is used again',
+      () async {
+        _write('${tmp.path}/reload_fails', '1');
+        await session(run);
+        File('${tmp.path}/reload_fails').deleteSync();
+        expect((await session(run)).stock, isNot(contains(starterOption)));
+        expect(
+          (await session(<String>[...run, rules])).stock,
+          contains(starterOption),
+        );
+        expect((await session(run)).stock, contains(starterOption));
+      },
+    );
+
+    test('another --bazel-arg tries a build that failed again', () async {
+      _write('${tmp.path}/reload_fails', '1');
+      await session(run);
+      expect((await session(run)).asked, isFalse);
+      expect(
+        (await session(<String>[...run, '--bazel-arg=--jobs=1'])).asked,
+        isTrue,
+      );
+    });
+
     test("the user's own starter wins", () async {
       const own = '--frontend-server-starter-path=/mine.dart';
-      final _Reload s = await session(<String>[...run, wanted, own]);
+      final _Reload s = await session(<String>[...run, own]);
       expect(starterOption.allMatches(s.stock), hasLength(1));
       expect(s.stock, endsWith(' $own'));
-      expect(s.said.single, endsWith('names its own ($starterOption).'));
+      expect(s.said, isEmpty);
       expect(s.asked, isFalse);
+      final _Reload asked = await session(<String>[...run, rules, own]);
+      expect(asked.said.single, endsWith('names its own ($starterOption).'));
     });
 
     test('a session that ends with an error after the compiler ran names the way back', () async {
       _write('${tmp.path}/crash', '');
-      final _Reload s = await session(<String>[...run, wanted]);
+      final _Reload s = await session(run);
       expect(s.code, 1);
-      expect(s.said.last, contains('--bazel-reload-compiler=stock'));
+      expect(s.said.last, contains(stock));
       // One that never started the compiler says nothing of it, also after one that did.
       File('${tmp.path}/crash').deleteSync();
       _write('${tmp.path}/fail', '');
-      final _Reload other = await session(<String>[...run, wanted]);
+      final _Reload other = await session(run);
       expect(other.code, 1);
       expect(other.said, hasLength(1));
     });

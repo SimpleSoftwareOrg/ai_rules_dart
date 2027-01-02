@@ -49,6 +49,16 @@ void main() {
   late StreamIterator<Socket> connections;
   final String dart = Platform.resolvedExecutable;
 
+  void describe({required bool quiet}) =>
+      File('${tmp.path}/starter.json').writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'quiet': quiet,
+          'runtime': dart,
+          'compiler': '${tmp.path}/compiler.dart',
+          'stock': '${tmp.path}/stock.dart',
+        }),
+      );
+
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('reload starter é');
     listener = await ServerSocket.bind('127.0.0.1', 0);
@@ -61,13 +71,7 @@ void main() {
     ]) {
       File('${tmp.path}/$name').writeAsStringSync(source);
     }
-    File('${tmp.path}/starter.json').writeAsStringSync(
-      jsonEncode(<String, Object?>{
-        'runtime': dart,
-        'compiler': '${tmp.path}/compiler.dart',
-        'stock': '${tmp.path}/stock.dart',
-      }),
-    );
+    describe(quiet: false);
   });
   tearDown(() async {
     await connections.cancel();
@@ -153,7 +157,7 @@ void main() {
     await c.end;
   });
 
-  test('for a web device, or when the compiler is gone, it starts the stock one and says why', () async {
+  test('for a web device, or when the compiler is gone, it starts the stock one and says why, when quiet only the second', () async {
     Future<String> said(List<String> args) async {
       final Process p = await Process.start(dart, starter(args));
       final Future<String> err = p.stderr.transform(utf8.decoder).join();
@@ -170,6 +174,8 @@ void main() {
       await said(<String>['--target=dartdevc']),
       'flutter_dev: the stock compile server is used: the rules have none for a web device.',
     );
+    describe(quiet: true);
+    expect(await said(<String>['--target=dartdevc']), isEmpty);
     File('${tmp.path}/compiler.dart').deleteSync();
     expect(
       await said(<String>['--target=flutter']),

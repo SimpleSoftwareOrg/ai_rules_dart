@@ -477,8 +477,20 @@ Future<int> _session(
   return code;
 }
 
+/// Writes [text] to [file] if the disk takes it.
+void _remember(File file, String text) {
+  try {
+    file.writeAsStringSync(text);
+  } on FileSystemException {
+    // A full disk may be why the build failed; the next session tries again.
+  }
+}
+
 /// The starter of the rules' reload compiler, which Bazel builds here, or null when the session
-/// uses the stock compile server; a line says which one, and why.
+/// uses the stock compile server.
+///
+/// It is the default, so a session that cannot have it is as one without it: a line says why only
+/// when the command line asked for it or when something failed.
 Future<ReloadStarter?> _reloadStarter(
   Options options,
   Bazel bazel,
@@ -487,22 +499,75 @@ Future<ReloadStarter?> _reloadStarter(
   Map<String, String> environment,
   StringSink err,
 ) async {
-  String? reason = sessionReason(options);
-  if (reason == null) {
+  final asked = options.givenReloadCompiler != null;
+  final String? dartVersion = stockDartVersion(tool.root);
+  final StockReason? reason;
+  if (sessionReason(options, dartVersion) case final String why) {
+    reason = (why: why, failed: false);
+  } else {
+    final dir = '$projectDir/$toolDir';
+    // What failed would cost every session the same attempt: a compile, or a download that waits for
+    // a host that does not answer.
+    final failure = File('$dir/reload_compiler_failed');
+    final String attempt = jsonEncode(<Object?>[
+      dartVersion,
+      '${File(Platform.resolvedExecutable).lastModifiedSync()}',
+      ...options.bazelArgs,
+    ]);
+    if (!asked &&
+        failure.existsSync() &&
+        failure.readAsStringSync() == attempt) {
+      err.writeln(
+        'flutter_dev: the stock compile server is used: the one of the rules did not build in an '
+        'earlier session. --bazel-reload-compiler=rules builds it again.',
+      );
+      return null;
+    }
+    if (!ReloadStarter.isBuilt(dir, dartVersion!)) {
+      err.writeln(
+        'flutter_dev: the first session with Dart $dartVersion builds the reload compiler of the '
+        'rules: Bazel fetches its sources and compiles them, which takes some minutes. '
+        '--bazel-reload-compiler=stock starts without it.',
+      );
+    }
+    final leftOut = <String, String>{};
+    BuildOutputs? out;
     try {
-      // A build of its own: one that fails costs the session nothing but the compiler.
-      final BuildOutputs out = await bazel.build(
+      // A build of its own, after the app's: one that fails costs the session only the compiler.
+      out = await bazel.build(
         <String>[reloadCompilerTarget],
         groups: const <String>[],
         withDefault: true,
+        leftOut: leftOut,
       );
+      if (leftOut.isNotEmpty) {
+        _remember(failure, attempt);
+      } else if (failure.existsSync()) {
+        failure.deleteSync();
+      }
+    } on BuildFailure catch (e) {
+      if (e.exitCode == 1) _remember(failure, attempt);
+    }
+    if (out == null) {
+      reason = (
+        why: 'the one of the rules did not build, see above',
+        failed: true,
+      );
+    } else if (leftOut.isNotEmpty) {
+      reason = (
+        why:
+            'Bazel could not fetch or analyze the one of the rules: ${leftOut.values.first}',
+        failed: true,
+      );
+    } else {
       final ReloadCompilerInfo? info = ReloadCompilerInfo.from(out);
-      final ({String? reason, ReloadStarter? starter}) written =
+      final ({StockReason? reason, ReloadStarter? starter}) written =
           await ReloadStarter.write(
             info: info,
             flutterRoot: tool.root,
-            toolDir: '$projectDir/$toolDir',
+            toolDir: dir,
             environment: environment,
+            quiet: !asked,
           );
       if (written.starter case final ReloadStarter starter) {
         err.writeln(
@@ -511,11 +576,14 @@ Future<ReloadStarter?> _reloadStarter(
         return starter;
       }
       reason = written.reason;
-    } on BuildFailure {
-      reason = 'the one of the rules did not build, see above';
     }
   }
-  err.writeln('flutter_dev: the stock compile server is used: $reason.');
+  if (reason != null && (asked || reason.failed)) {
+    err.writeln(
+      'flutter_dev: the stock compile server is used: ${reason.why}.'
+      '${asked ? '' : ' --bazel-reload-compiler=stock does not try the other one.'}',
+    );
+  }
   return null;
 }
 

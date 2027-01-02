@@ -106,6 +106,11 @@ To go back, set the old value, for example `build --@rules_flutter//flutter:test
 On macOS `test_snapshot_kind` is always `"core"` again from rules_flutter 1.9.1 on: with 1.9.0, tests crashed at startup
 on some Macs.
 
+`flutter_dev run` follows the same rule with its compile server: in a debug session it is the rules' own reload compiler
+where the Dart version has one, and was that of the stock `flutter` tool before. It decides only how much a hot reload
+compiles. `--bazel-reload-compiler=stock` is the way back, for all of 1.x. A hot reload that shows something else than
+with the stock one is a bug of the new default.
+
 ### A build without `-c` (rules_flutter 1.15.0)
 
 Before 1.15.0 `bazel build` without `-c` made a release build of a Flutter app; from 1.15.0 on it makes a debug build.

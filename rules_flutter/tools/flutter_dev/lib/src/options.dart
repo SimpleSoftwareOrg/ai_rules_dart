@@ -36,7 +36,7 @@ enum ReloadCompiler {
 }
 
 /// The compile server without `--bazel-reload-compiler`.
-const ReloadCompiler defaultReloadCompiler = ReloadCompiler.stock;
+const ReloadCompiler defaultReloadCompiler = ReloadCompiler.rules;
 
 /// A parsed command line.
 class Options {
@@ -170,7 +170,8 @@ class Options {
   /// True with `--bazel-allow-version-mismatch`.
   final bool allowVersionMismatch;
 
-  /// `--bazel-reload-compiler`, or null without it.
+  /// `--bazel-reload-compiler`, or null without it: then nobody asked for the default, and a session
+  /// that cannot have it says nothing.
   final ReloadCompiler? givenReloadCompiler;
 
   /// The compile server this session asks for.
@@ -282,6 +283,6 @@ Options of flutter_dev (all others go to the stock tool):
                                   then `flutter` on PATH). It must be the version the rules use.
   --bazel-allow-version-mismatch  Run a stock tool of another version anyway.
   --bazel-no-restart              No hot restart after the launch.
-  --bazel-reload-compiler=<which> The compile server of a debug session: `stock` (the default), or
-                                  `rules` for the rules' own, which compiles less at a hot reload.
+  --bazel-reload-compiler=<which> The compile server of a debug session: `rules` (the default) for
+                                  the rules' own, which compiles less at a hot reload, or `stock`.
 ''';
