@@ -44,6 +44,7 @@ void main() {
   group('WebModule.parse', _parseTests);
   group('webModulePageScript', _scriptTests);
   group('layOutWebModules', _layOutTests);
+  group('joined scripts', _joinTests);
   group('writeWebModulePage', _toolTests);
 }
 
@@ -328,6 +329,160 @@ void _layOutTests() {
     expect(() => parseWebModulesSpec(['module=a']), throwsFormatException);
     expect(() => parseWebModulesSpec(['entry']), throwsFormatException);
   });
+}
+
+/// What [_program] makes: the directory to serve, and the call that fills it
+/// and gives the settings of the page.
+typedef _Program = ({
+  Directory served,
+  Map<String, dynamic> Function({bool join}) layOut,
+});
+
+/// The modules `dep` and `t` of the test on `a:a` below a new directory, with
+/// [files] in `dep`.
+_Program _program(List<String> files) {
+  final Directory root = Directory(
+    Platform.environment['TEST_TMPDIR'] ?? Directory.systemTemp.path,
+  ).createTempSync('web_modules');
+  addTearDown(() => root.deleteSync(recursive: true));
+  void write(String path, String text) => File('${root.path}/$path')
+    ..createSync(recursive: true)
+    ..writeAsStringSync(text);
+  write(
+    'dep/index.json',
+    jsonEncode({
+      'files': [
+        for (var i = 0; i < files.length; i++)
+          {
+            'path': '$i.js',
+            'libraries': {'d:$i': <String>[]},
+          },
+      ],
+    }),
+  );
+  for (final (int i, String text) in files.indexed) {
+    write('dep/$i.js', text);
+  }
+  write(
+    't/index.json',
+    jsonEncode({
+      'files': [
+        {
+          'path': '0.js',
+          'libraries': {
+            'a:a': [for (var i = 0; i < files.length; i++) 'd:$i'],
+          },
+        },
+      ],
+    }),
+  );
+  write('t/0.js', 'dartDevEmbedder.own();');
+  write('sdk.js', 'sdk');
+  final served = Directory('${root.path}/served');
+  return (
+    served: served,
+    layOut: ({bool join = true}) {
+      layOutWebModules(
+        spec: parseWebModulesSpec([
+          'entry=a:a',
+          for (final key in [
+            'module_loader',
+            'dart_sdk',
+            'dart_sdk_map',
+            'stack_trace_mapper',
+          ])
+            '$key=sdk.js',
+          'module=dep',
+          'module=t',
+        ]),
+        directory: served,
+        testPath: 'a_test.dart',
+        locate: (path) => '${root.path}/$path',
+        join: join,
+      );
+      return _configOf(
+        File('${served.path}/a_test.dart.browser_test.dart.js')
+            .readAsStringSync(),
+      );
+    },
+  );
+}
+
+void _joinTests() {
+  test('puts the files of dependencies in one script, the own in another', () {
+    final _Program program = _program([
+      'dartDevEmbedder.a();\nsecond',
+      'dartDevEmbedder.b();\n',
+    ]);
+    final Map<String, dynamic> config = program.layOut();
+    expect(config['files'], [
+      'modules/dep/0.js',
+      'modules/dep/1.js',
+      'modules/t/0.js',
+    ]);
+    expect(config['joined'], [
+      {
+        'url': 'joined/deps.js',
+        'lines': [1, 3],
+      },
+      {
+        'url': 'joined/main.js',
+        'lines': [1],
+      },
+    ]);
+    String served(String url) =>
+        File('${program.served.path}/$url').readAsStringSync();
+    expect(
+      served('joined/deps.js'),
+      'dartDevEmbedder.a();\nsecond\ndartDevEmbedder.b();\n\n',
+    );
+    expect(served('joined/main.js'), 'dartDevEmbedder.own();\n');
+  });
+
+  test('joins nothing for a debugger', () {
+    final _Program program = _program(['dartDevEmbedder.a();']);
+    expect(program.layOut(join: false)['joined'], isEmpty);
+    expect(Directory('${program.served.path}/joined').existsSync(), isFalse);
+  });
+
+  for (final file in [
+    '"use strict";\ndartDevEmbedder.b();',
+    '\ufeffdartDevEmbedder.b();',
+    ' dartDevEmbedder.b();',
+    '',
+  ]) {
+    test('joins nothing when a file is ${jsonEncode(file)}', () {
+      final _Program program = _program(['dartDevEmbedder.a();', file]);
+      final Map<String, dynamic> config = program.layOut();
+      expect(config['joined'], isEmpty);
+      expect(config['files'], hasLength(3));
+    });
+  }
+
+  test('names a file that the index has and the module has not', () {
+    final _Program program = _program(['dartDevEmbedder.a();']);
+    File('${program.served.parent.path}/dep/0.js').deleteSync();
+    expect(
+      program.layOut,
+      _pageFault(contains('cannot read modules/dep/0.js')),
+    );
+  });
+
+  // V8 ends a line at each of these, and the table has to agree with it.
+  for (final (text, count) in [
+    ('', 0),
+    ('a', 0),
+    ('a\nb\n', 2),
+    ('a\r\nb', 1),
+    ('a\rb', 1),
+    ('a\r', 0),
+    ('\u2028\u2029', 2),
+    ('\u2027\u202a\u00e2\u0080', 0),
+  ]) {
+    test('counts $count line ends in ${jsonEncode(text)}', () {
+      expect(lineEndsIn(utf8.encode(text)), count);
+    });
+  }
 }
 
 void _toolTests() {
