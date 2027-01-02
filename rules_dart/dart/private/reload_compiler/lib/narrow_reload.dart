@@ -1,19 +1,36 @@
-/// After a declaration of a library changed, recompile only the
-/// libraries that can notice it.
+/// Recompiles only the libraries that can notice an edit.
 ///
-/// A library M can notice a changed declaration d of another library when
-/// * M (or something it declares) has the changed class among its supertypes,
-/// * the source of M contains the name of d, or
-/// * M exports the library and the set of its top level names changed.
-/// Everything else (a class header, an enum's values, an operator, a name the
-/// language calls by itself, a directive) is answered with `wide`: the caller
-/// then recompiles as the stock compiler does. Recompiled libraries are
-/// compared in the same way until no declaration changes.
+/// The stock compiler compiles an edited library and, when more than the
+/// bodies of its functions changed, every library that imports it, directly or
+/// not. Here the edited library is compiled alone, what it declares is compared
+/// with what the others know of it, and only those follow that can notice a
+/// difference. They are compared in the same way, round after round, until
+/// nothing that a library declares has changed. A library can notice a changed
+/// declaration d when
+///
+/// * one of its classes has the changed class among its supertypes,
+/// * its source contains the name of d, and it refers to d, or d is new or a
+///   constant,
+/// * it exports the library of d, and d is a top level name that came or went,
+/// * it applies a mixin of the library: the VM's kernel copies mixins.
+///
+/// Whatever these rules do not cover sets [NarrowReload.wide], and the edit is
+/// compiled as the stock compiler does it. In doubt the answer is wide: a
+/// needless compilation costs time, a missing one is a wrong program.
+///
+/// This file is ours and is shared by all Dart lines. What the SDK of a line
+/// has to call is in `patches/<line>`.
 library;
 
+import 'dart:io' show stderr;
 import 'dart:typed_data';
 
+import 'package:_fe_analyzer_shared/src/messages/codes.dart'
+    show DiagnosticMessageFromJson;
+import 'package:_fe_analyzer_shared/src/messages/severity.dart'
+    show CfeSeverity;
 import 'package:kernel/ast.dart';
+import 'package:kernel/binary/ast_to_binary.dart';
 import 'package:kernel/src/printer.dart';
 
 const AstTextStrategy _text = const AstTextStrategy(
@@ -26,7 +43,8 @@ const AstTextStrategy _text = const AstTextStrategy(
   maxConstantDepth: null,
 );
 
-/// Names the language looks up without writing them.
+/// Names the language looks up without writing them: no search finds who uses
+/// them, so a change of one is wide. Operators are too, see [_identifier].
 const Set<String> _implicit = const {
   'call', 'iterator', 'moveNext', 'current', 'hashCode', 'noSuchMethod', //
   'index', 'values', 'then', 'listen',
@@ -34,18 +52,28 @@ const Set<String> _implicit = const {
 
 final RegExp _identifier = new RegExp(r'^[A-Za-z0-9_$]+$');
 
-class Declaration {
+/// What other libraries can see of one declaration.
+class _Declaration {
+  /// Everything they can see, as text. Equal text is an unchanged declaration.
   final String text;
   final String name;
+
+  /// The class it is, or is a member of.
   final Class? cls;
+
+  /// Set if its value is copied into its users.
   final Reference? constant;
 
-  /// What a user of this member refers to; empty if that cannot be told.
+  /// What a user of it refers to. Empty for a constant: a copied value no
+  /// longer tells where it came from.
   final List<Reference> references;
 
-  /// Whether a change of it, its arrival or its removal is for everybody.
-  final bool header, member;
-  Declaration(
+  /// Whether a change of it is for everybody: no rule covers it.
+  final bool header;
+
+  final bool member;
+
+  _Declaration(
     this.text,
     this.name, {
     this.cls,
@@ -56,7 +84,7 @@ class Declaration {
   });
 }
 
-typedef Declarations = Map<String, Declaration>;
+typedef _Declarations = Map<String, _Declaration>;
 
 String _type(DartType type) => type.toText(_text);
 
@@ -76,10 +104,9 @@ String _function(FunctionNode f) =>
     '/${f.namedParameters.map(_parameter).join(', ')})'
     '${f.redirectingFactoryTarget?.targetReference?.toStringInternal()}';
 
-/// What other libraries can see of [library].
-Declarations declarationsOf(Library library) {
-  Declarations result = {};
-  result['library'] = new Declaration(
+_Declarations _declarationsOf(Library library) {
+  _Declarations result = {};
+  result['library'] = new _Declaration(
     [
       '${library.languageVersion}',
       for (LibraryDependency d in library.dependencies)
@@ -97,7 +124,7 @@ Declarations declarationsOf(Library library) {
     Class? cls,
   ) {
     for (Procedure p in procedures) {
-      result['$prefix${p.kind.index}.${p.name.text}'] = new Declaration(
+      result['$prefix${p.kind.index}.${p.name.text}'] = new _Declaration(
         '${p.flags} ${p.stubKind.index} ${_function(p.function)}',
         p.name.text,
         cls: cls,
@@ -107,7 +134,7 @@ Declarations declarationsOf(Library library) {
       );
     }
     for (Field f in fields) {
-      result['${prefix}field.${f.name.text}'] = new Declaration(
+      result['${prefix}field.${f.name.text}'] = new _Declaration(
         '${f.flags} ${_type(f.type)} '
         '${f.isConst ? f.initializer?.toText(_text) : ''}',
         f.name.text,
@@ -127,19 +154,20 @@ Declarations declarationsOf(Library library) {
     bool sealedParent = c.supers.any(
       (s) => s.classNode.isSealed && s.classNode.enclosingLibrary == library,
     );
-    result['class ${c.name}'] = new Declaration(
+    result['class ${c.name}'] = new _Declaration(
       '${c.flags} <${_typeParameters(c.typeParameters)}> '
       '${c.supertype?.toText(_text)} ${c.mixedInType?.toText(_text)} '
       '${c.implementedTypes.map((t) => t.toText(_text))} '
       '${c.onClause.map((t) => t.toText(_text))} '
-      '${c.isEnum ? [for (Field f in c.fields) if (f.isEnumElement) f.name.text] : ''}',
+      '${c.isEnum ? [for (Field f in c.fields)
+              if (f.isEnumElement) f.name.text] : ''}',
       c.name,
       cls: c,
+      // Who switches over the sealed class need not name this one.
       header: sealedParent,
     );
     members(prefix, c.procedures, c.fields, c);
-    bool constant = c.constructors.any((k) => k.isConst);
-    String values = constant
+    String values = c.constructors.any((k) => k.isConst)
         ? [
             for (Field f in c.fields)
               if (f.isInstanceMember)
@@ -147,7 +175,7 @@ Declarations declarationsOf(Library library) {
           ].join(';')
         : '';
     for (Constructor k in c.constructors) {
-      result['${prefix}new.${k.name.text}'] = new Declaration(
+      result['${prefix}new.${k.name.text}'] = new _Declaration(
         '${k.flags} ${_function(k.function)} '
         '${k.isConst ? '$values ${k.initializers.map((i) => i.toText(_text))}' : ''}',
         k.name.text.isEmpty ? 'new ${c.name}' : k.name.text,
@@ -158,20 +186,20 @@ Declarations declarationsOf(Library library) {
     }
   }
   for (Typedef t in library.typedefs) {
-    result['typedef ${t.name}'] = new Declaration(
+    result['typedef ${t.name}'] = new _Declaration(
       '<${_typeParameters(t.typeParameters)}> ${_type(t.type!)}',
       t.name,
     );
   }
   for (Extension e in library.extensions) {
-    result['extension ${e.name}'] = new Declaration(
+    result['extension ${e.name}'] = new _Declaration(
       '<${_typeParameters(e.typeParameters)}> ${_type(e.onType)}',
       e.name,
       header: true,
     );
   }
   for (ExtensionTypeDeclaration e in library.extensionTypeDeclarations) {
-    result['extension type ${e.name}'] = new Declaration(
+    result['extension type ${e.name}'] = new _Declaration(
       '<${_typeParameters(e.typeParameters)}> '
       '${_type(e.declaredRepresentationType)} ${e.implements.map(_type)}',
       e.name,
@@ -181,23 +209,20 @@ Declarations declarationsOf(Library library) {
   return result;
 }
 
+/// The name as the source has it: an extension's member is `E|name`.
+String _sourceName(String name) {
+  name = name.substring(name.lastIndexOf('|') + 1);
+  return name.substring(name.lastIndexOf('#') + 1);
+}
+
+/// Whether a tree refers to one of [wanted].
 class _Mentions extends RecursiveVisitor {
   final Set<Reference> wanted;
   bool found = false;
-  /// By name and place as well: after a compilation with errors a library can
-  /// still refer to the object of an earlier version.
-  late final Set<String> _places = {
-    for (Reference r in wanted)
-      if (r.node case Member member) _place(member),
-  };
   _Mentions(this.wanted);
-  static String _place(Member m) =>
-      '${m.enclosingLibrary.importUri} ${m.enclosingClass?.name} '
-      '${m.name.text}';
   @override
   void defaultMemberReference(Member node) {
-    if (_places.contains(_place(node)) ||
-        wanted.contains(node.reference) ||
+    if (wanted.contains(node.reference) ||
         node is Field &&
             (wanted.contains(node.fieldReference) ||
                 wanted.contains(node.getterReference))) {
@@ -223,8 +248,7 @@ class _Names {
   }();
 
   void add(String name) {
-    List<String> pieces = name.split(r'$')
-      ..sort((a, b) => b.length - a.length);
+    List<String> pieces = name.split(r'$')..sort((a, b) => b.length - a.length);
     names.add(new Uint8List.fromList(pieces.first.codeUnits));
     if (pieces.first.isNotEmpty) first[pieces.first.codeUnitAt(0)] = 1;
   }
@@ -255,42 +279,247 @@ class _Names {
   }
 }
 
+/// A library as those know it that were not recompiled since.
+class _Known {
+  final Library library;
+  final _Declarations declarations;
+  _Known(this.library) : declarations = _declarationsOf(library);
+}
+
+/// The rounds of one incremental compiler. [start] begins an edit; after each
+/// compilation [again] says whether there is another round.
 class NarrowReload {
-  /// Only for the test of the test: the rule to leave out.
+  /// Only for the test: the rule to leave out (`subtypes`, `names`, `used`,
+  /// `constants`, `exports`, `mixins`, `circle`, `references`), or `throw`.
   static String? broken;
 
-  /// Declarations as the libraries that were not recompiled know them.
-  final Map<Uri, Declarations> before = {};
-  final Set<Reference> _constants = {};
+  /// Where a fault of ours is reported.
+  static void Function(String line) tell = stderr.writeln;
+
+  /// A chain of libraries where each notices the one before is never this
+  /// long; more rounds than this would be a fault of the rules.
+  static const int _mostRounds = 50;
+
+  final void Function(Uri importUri) _invalidate;
+  final Uint8List? Function(Uri fileUri) _sourceOf;
+  NarrowReload(this._invalidate, this._sourceOf);
+
+  /// Whether this compilation follows our rules, not the stock compiler's.
+  bool get active => _active;
+  bool _active = false;
+
+  /// Whether a compilation before this one did.
+  bool get used => _used;
+  bool _used = false;
+
+  /// Why this edit is as wide as with the stock compiler, or null.
   String? wide;
+  bool _wideNext = false;
 
-  /// What the last compilation left behind with errors.
-  final Set<Uri> redo = {};
+  int _round = 0;
 
-  void remember(Library library) {
-    before[library.importUri] ??= declarationsOf(library);
+  /// Whether [together] took part in this round.
+  bool _narrowed = false;
+
+  /// Libraries as the others know them, until they are compared.
+  final Map<Uri, _Known> _before = {};
+  final Set<Reference> _constants = {};
+
+  /// Libraries whose last compilation had errors.
+  final Set<Uri> _errors = {};
+
+  /// What an edit with errors left behind: compiled, but not compared.
+  final Set<Uri> _unfinished = {};
+
+  List<Library> _compiled = const [];
+  Map<Uri, Library> _others = {};
+
+  /// The lines that an edit brought into the outline of a library: its
+  /// declarations without the bodies of functions. Null if none did.
+  List<String>? _newLines;
+
+  /// Begins an edit. Without [narrow] it is compiled as the stock compiler
+  /// does it.
+  void start({required bool narrow}) {
+    _active = narrow;
+    if (narrow) _used = true;
+    wide = null;
+    _wideNext = false;
+    _round = 0;
+    _constants.clear();
+    _newLines = null;
+    if (_unfinished.isEmpty) {
+      _before.clear();
+      if (narrow && _errors.isNotEmpty) {
+        // What is known of the classes is half of before the edit with errors
+        // and half of after it.
+        _goWide('errors in libraries that were not edited');
+      }
+    } else if (!narrow) {
+      _goWide('a full compilation after errors');
+    }
+    if (narrow) _errors.forEach(_invalidate);
+    // Nobody was told yet what changed in these.
+    _unfinished.forEach(_invalidate);
+    _unfinished.clear();
   }
 
-  /// The libraries of [others] that have to be recompiled because of what
-  /// changed in [compiled]. Sets [wide] if that cannot be said.
-  List<Library> next(
-    Iterable<Library> compiled,
-    Iterable<Library> others,
-    Uint8List? Function(Uri fileUri) sourceOf,
-  ) {
+  void _goWide(String why) {
+    wide = why;
+    _wideNext = true;
+    _active = false;
+    _before.clear();
+  }
+
+  /// Whether the coming compilation has to be the stock compiler's. Ask once.
+  bool takeWide() {
+    bool result = _wideNext;
+    _wideNext = false;
+    return result;
+  }
+
+  /// The textual outline of an edited library changed.
+  void outlineChanged(String before, String now) {
+    Set<String> old = before.split('\n').toSet();
+    bool strings = now.contains("'''") || now.contains('"""');
+    (_newLines ??= []).addAll([
+      for (String line in now.split('\n'))
+        // A line may be the inside of a long string with interpolations.
+        if (!old.contains(line)) strings ? '= $line' : line,
+    ]);
+  }
+
+  /// The version of [library] whose declarations the others refer to.
+  ///
+  /// After an edit with errors that is not the last one: a member that the
+  /// edit took away and the next one brings back has to get its old
+  /// [Reference] again, because nobody who holds it is recompiled for it.
+  Library knownVersion(Library library) => _active && broken != 'references'
+      ? _before[library.importUri]?.library ?? library
+      : library;
+
+  /// What has to be compiled together with [edited] in one round. [above] has
+  /// all that the stock compiler would compile.
+  Set<Library> together(Set<Library> edited, List<Library> above) {
+    Set<Uri> uris = {for (Library library in edited) library.importUri};
+    Set<Library> more = {};
+    void close(bool Function(Library library) follows) {
+      for (bool again = true; again;) {
+        again = false;
+        for (Library library in above) {
+          if (uris.contains(library.importUri) || !follows(library)) continue;
+          uris.add(library.importUri);
+          more.add(library);
+          again = true;
+        }
+      }
+    }
+
+    // The export list of a library names declarations that may be gone.
+    if (_newLines != null) {
+      close((Library library) => _exportsFrom(library, uris));
+    }
+    // The VM's kernel copies the members of a mixin into who applies it.
+    close(
+      (Library library) =>
+          broken != 'mixins' &&
+          library.classes.any(
+            (Class c) =>
+                (c.isAnonymousMixin || c.isEliminatedMixin) &&
+                c.implementedTypes.any(
+                  (Supertype t) =>
+                      uris.contains(t.classNode.enclosingLibrary.importUri),
+                ),
+          ),
+    );
+    for (Library library in edited.followedBy(more)) {
+      _before[library.importUri] ??= new _Known(library);
+    }
+    _others = {
+      for (Library library in above)
+        if (!uris.contains(library.importUri)) library.importUri: library,
+    };
+    _narrowed = true;
+    return more;
+  }
+
+  static bool _exportsFrom(Library library, Set<Uri> uris) =>
+      library.dependencies.any(
+        (LibraryDependency d) =>
+            d.isExport &&
+            uris.contains(d.importedLibraryReference.asLibrary.importUri),
+      );
+
+  /// To be told after every compilation, narrow or not.
+  void compiled(List<Library> libraries) {
+    _compiled = libraries;
+    for (Library library in libraries) {
+      bool hasError = (library.problemsAsJson ?? const <String>[]).any(
+        (String json) =>
+            new DiagnosticMessageFromJson.fromJson(json).severity ==
+            CfeSeverity.error,
+      );
+      hasError
+          ? _errors.add(library.importUri)
+          : _errors.remove(library.importUri);
+    }
+  }
+
+  /// Whether there is another round. Invalidates what it has to compile.
+  bool again() {
+    if (!_narrowed) return false;
+    _narrowed = false;
+    if (broken == 'throw') throw new StateError('broken on purpose');
+    bool first = _round++ == 0;
+    if (first &&
+        _compiled.any((Library l) => _errors.contains(l.importUri)) &&
+        !_compiled.any(
+          (Library l) => l.dependencies.any(
+            (LibraryDependency d) => _others.containsKey(
+              d.importedLibraryReference.asLibrary.importUri,
+            ),
+          ),
+        )) {
+      // The edit itself is broken, and everything it imports is up to date:
+      // nobody else has to be asked. The next edit compiles these again and
+      // compares them with what the others know.
+      _unfinished.addAll(_compiled.map((Library l) => l.importUri));
+      return false;
+    }
+    Set<Uri> edited = _before.keys.toSet();
+    Set<Library> next = _next(first);
+    if (_round > _mostRounds) wide = 'no end after $_mostRounds rounds';
+    if (wide != null) {
+      _goWide(wide!);
+      edited.forEach(_invalidate);
+      return true;
+    }
+    if (next.isEmpty) return false;
+    for (Library library in next) {
+      _invalidate(library.importUri);
+    }
+    // An error may come from a library that was not up to date yet.
+    _errors.forEach(_invalidate);
+    return true;
+  }
+
+  /// The libraries that have to be recompiled because of what changed in
+  /// [_compiled]. Sets [wide] if that cannot be said.
+  Set<Library> _next(bool first) {
     _Names names = new _Names();
     _Names usedNames = new _Names();
     Set<Reference> used = {};
     Set<Class> classes = {};
-    Set<Library> exported = {};
     Set<Class> constantClasses = {};
+    Set<Uri> exported = {};
+    Set<String> gone = {};
     bool any = false;
     void changed(
       Library library,
       String key,
-      Declaration d,
-      bool comesOrGoes, {
-      Declaration? was,
+      _Declaration d, {
+      _Declaration? was,
+      bool comesOrGoes = false,
     }) {
       any = true;
       if (d.header) {
@@ -300,17 +529,14 @@ class NarrowReload {
       if (d.cls != null) classes.add(d.cls!);
       if (d.constant != null) _constants.add(d.constant!);
       if (was?.constant != null) _constants.add(was!.constant!);
-      if (comesOrGoes && !d.member) exported.add(library);
+      if (comesOrGoes && !d.member) exported.add(library.importUri);
       String name = d.name;
       if (name.startsWith('new ')) {
         names.add('new');
         name = name.substring(4);
         constantClasses.add(d.cls!);
       }
-      if (name.contains('|')) {
-        name = name.substring(name.lastIndexOf('|') + 1);
-        name = name.substring(name.lastIndexOf('#') + 1);
-      }
+      name = _sourceName(name);
       if (name.startsWith('_')) return;
       if (!_identifier.hasMatch(name) || _implicit.contains(name)) {
         wide = '$key in ${library.importUri}';
@@ -323,78 +549,43 @@ class NarrowReload {
       } else {
         usedNames.add(name);
         used.addAll(d.references);
-        // After a compilation with errors the two can be different objects.
         used.addAll(was.references);
       }
     }
 
-    Map<Library, Declarations> known = new Map.identity();
-    for (Library library in compiled) {
-      Declarations? old = before.remove(library.importUri);
-      if (old == null) {
-        // A library that was not there before, or a whole recompile.
-        continue;
-      }
-      Declarations now = declarationsOf(library);
-      now.forEach((String key, Declaration d) {
-        Declaration? was = old[key];
+    Map<Library, _Declarations> known = new Map.identity();
+    for (Library library in _compiled) {
+      _Declarations? old = _before.remove(library.importUri)?.declarations;
+      if (old == null) continue; // It was not there before.
+      _Declarations now = known[library] = _declarationsOf(library);
+      now.forEach((String key, _Declaration d) {
+        _Declaration? was = old[key];
         if (was == null) {
-          changed(library, key, d, true);
+          changed(library, key, d, comesOrGoes: true);
         } else if (was.text != d.text) {
           if (key.startsWith('class ')) {
             wide = '$key in ${library.importUri}';
           }
-          changed(library, key, d, false, was: was);
+          changed(library, key, d, was: was);
         }
       });
-      old.forEach((String key, Declaration d) {
-        if (!now.containsKey(key)) changed(library, key, d, true, was: d);
+      old.forEach((String key, _Declaration d) {
+        if (now.containsKey(key)) return;
+        gone.add(d.name);
+        changed(library, key, d, was: d, comesOrGoes: true);
       });
-      known[library] = now;
     }
-    // Constant constructors whose value hangs on a changed constant, over all
-    // that was compiled: a class may be looked at before the one it extends.
     if (_constants.isNotEmpty && broken != 'constants') {
-      bool more = true;
-      while (more) {
-        more = false;
-        known.forEach((Library library, Declarations now) {
-          for (Class c in library.classes) {
-            for (Constructor k in c.constructors) {
-              if (!k.isConst || _constants.contains(k.reference)) continue;
-              _Mentions mentions = new _Mentions(_constants);
-              for (Initializer i in k.initializers) {
-                i.accept(mentions);
-              }
-              for (Field f in c.fields) {
-                if (f.isInstanceMember) f.initializer?.accept(mentions);
-              }
-              if (!mentions.found) continue;
-              more = true;
-              String key = '${c.name}.new.${k.name.text}';
-              changed(library, key, now[key]!, false);
-            }
-            for (Procedure p in c.procedures) {
-              if (!p.isConst || _constants.contains(p.reference)) continue;
-              Reference? target =
-                  p.function.redirectingFactoryTarget?.targetReference;
-              if (target == null || !_constants.contains(target)) continue;
-              more = true;
-              String key = '${c.name}.${p.kind.index}.${p.name.text}';
-              changed(library, key, now[key]!, false);
-              if (p.name.text.isEmpty) {
-                names.add('new');
-                names.add(c.name);
-              }
-            }
-          }
-        });
-      }
+      _followConstants(known, names, changed);
     }
-    if (!any || wide != null) return const [];
+    Set<Library> circle = first && broken != 'circle' ? _knot(gone) : const {};
+    _newLines = null;
+    if (wide != null || !any) return circle;
 
-    Map<Class, bool> below = new Map.identity();
+    // Whether [c] is one of [classes] or below one. What it inherits, and what
+    // it may override, hangs on them without a word in its source.
     Set<Reference> wanted = {for (Class c in classes) c.reference};
+    Map<Class, bool> below = new Map.identity();
     bool isBelow(Class c) {
       bool? known = below[c];
       if (known != null) return known;
@@ -407,7 +598,8 @@ class NarrowReload {
       return below[c] = result;
     }
 
-    for (Library library in others) {
+    // `const T()` with `typedef T = C` has the value of C's constructor.
+    for (Library library in _others.values) {
       for (Typedef t in library.typedefs) {
         DartType? type = t.type;
         if (type is InterfaceType &&
@@ -416,38 +608,146 @@ class NarrowReload {
         }
       }
     }
-    Set<Library> exporters = {...exported};
-    if (exported.isNotEmpty) {
-      bool more = true;
-      while (more) {
-        more = false;
-        for (Library library in others) {
-          if (exporters.contains(library)) continue;
-          for (LibraryDependency d in library.dependencies) {
-            if (!d.isExport) continue;
-            Uri uri = d.importedLibraryReference.asLibrary.importUri;
-            if (exporters.any((e) => e.importUri == uri)) {
-              exporters.add(library);
-              more = true;
-              break;
-            }
-          }
-        }
+    Set<Uri> exporters = {...exported};
+    for (bool more = broken != 'exports' && exported.isNotEmpty; more;) {
+      more = false;
+      for (Library library in _others.values) {
+        if (exporters.contains(library.importUri)) continue;
+        if (!_exportsFrom(library, exporters)) continue;
+        exporters.add(library.importUri);
+        more = true;
       }
     }
-    return [
-      for (Library library in others)
-        if (exporters.contains(library) ||
+    return {
+      ...circle,
+      for (Library library in _others.values)
+        if (exporters.contains(library.importUri) ||
             broken != 'subtypes' &&
                 classes.isNotEmpty &&
                 library.classes.any(isBelow) ||
-            broken != 'names' && _mentions(library, names, sourceOf) ||
+            broken != 'names' && _contains(library, names) ||
             broken != 'used' &&
                 used.isNotEmpty &&
-                _mentions(library, usedNames, sourceOf) &&
+                _contains(library, usedNames) &&
                 _refersTo(library, used))
           library,
-    ];
+    };
+  }
+
+  /// A constant constructor whose value hangs on a changed constant counts as
+  /// changed too. Over all that was compiled, until there is no other: a class
+  /// may be looked at before the one it extends.
+  void _followConstants(
+    Map<Library, _Declarations> known,
+    _Names names,
+    void Function(Library library, String key, _Declaration d) changed,
+  ) {
+    for (bool more = true; more;) {
+      more = false;
+      known.forEach((Library library, _Declarations now) {
+        for (Class c in library.classes) {
+          for (Constructor k in c.constructors) {
+            if (!k.isConst || _constants.contains(k.reference)) continue;
+            _Mentions mentions = new _Mentions(_constants);
+            for (Initializer i in k.initializers) {
+              i.accept(mentions);
+            }
+            for (Field f in c.fields) {
+              if (f.isInstanceMember) f.initializer?.accept(mentions);
+            }
+            if (!mentions.found) continue;
+            more = true;
+            String key = '${c.name}.new.${k.name.text}';
+            changed(library, key, now[key]!);
+          }
+          for (Procedure p in c.procedures) {
+            if (!p.isConst || _constants.contains(p.reference)) continue;
+            Reference? target =
+                p.function.redirectingFactoryTarget?.targetReference;
+            if (target == null || !_constants.contains(target)) continue;
+            more = true;
+            String key = '${c.name}.${p.kind.index}.${p.name.text}';
+            changed(library, key, now[key]!);
+            if (p.name.text.isEmpty) {
+              names.add('new');
+              names.add(c.name);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  static final RegExp _tail = new RegExp(r'^\s*enum\b|\btypedef\b|=>?|:');
+  static final RegExp _word = new RegExp(r'[A-Za-z0-9_]+');
+
+  /// The libraries that import each other with what was compiled, if the edit
+  /// may have made declarations depend on each other in a circle.
+  ///
+  /// `final a = b;` here and `final b = a;` there is an error, and so are two
+  /// constants like that. But compiled one after the other each finds a type
+  /// or a value for the other from before the edit, so the error is missed, or
+  /// the rounds never end. Without such a circle the order does not matter:
+  /// the rounds end with what one compilation of all would have given.
+  ///
+  /// Only the initializer of a field or a constructor, an enum and a typedef
+  /// depend on other declarations in this way; the type of a function is
+  /// written down. So a new circle goes either through a word in the new lines
+  /// behind a `=` or a `:`, or through a name that is gone, so that another
+  /// declaration is found in its place. If no such word is the name of a field,
+  /// a class or a typedef in these libraries, there is none.
+  Set<Library> _knot(Set<String> gone) {
+    if (_newLines == null) return const {};
+    Map<Uri, Library> circle = _importCircle();
+    if (circle.isEmpty) return const {};
+    Set<String> words = {};
+    void addWords(String text) =>
+        words.addAll(_word.allMatches(text).map((Match m) => m[0]!));
+    for (String line in _newLines!) {
+      Match? tail = _tail.firstMatch(line);
+      // `=>` comes first: only the body of a function.
+      if (tail != null && tail[0] != '=>') {
+        addWords(line.substring(tail.start));
+      }
+    }
+    gone.forEach(addWords);
+    if (words.isEmpty) return const {};
+    bool isNamed(String name) {
+      if (words.contains(name)) return true;
+      if (!name.contains('|') && !name.contains(r'$')) return false;
+      return _word.allMatches(name).any((m) => words.contains(m[0]));
+    }
+
+    for (Library library in circle.values.followedBy(_compiled)) {
+      if (library.fields.any((Field f) => isNamed(f.name.text)) ||
+          library.typedefs.any((Typedef t) => isNamed(t.name)) ||
+          library.classes.any(
+            (Class c) =>
+                isNamed(c.name) ||
+                c.fields.any((Field f) => isNamed(f.name.text)),
+          )) {
+        return {...circle.values, ..._compiled};
+      }
+    }
+    return const {};
+  }
+
+  /// The [_others] on a way of imports from [_compiled] back to [_compiled].
+  Map<Uri, Library> _importCircle() {
+    // All others import what was compiled, directly or not: those on such a
+    // way are those that [_compiled] imports.
+    Map<Uri, Library> result = {};
+    List<Library> todo = [..._compiled];
+    while (todo.isNotEmpty) {
+      for (LibraryDependency d in todo.removeLast().dependencies) {
+        Uri uri = d.importedLibraryReference.asLibrary.importUri;
+        Library? library = _others[uri];
+        if (library == null || result.containsKey(uri)) continue;
+        result[uri] = library;
+        todo.add(library);
+      }
+    }
+    return result;
   }
 
   bool _refersTo(Library library, Set<Reference> wanted) {
@@ -456,17 +756,68 @@ class NarrowReload {
     return mentions.found;
   }
 
-  bool _mentions(
-    Library library,
-    _Names names,
-    Uint8List? Function(Uri fileUri) sourceOf,
-  ) {
-    Uint8List? source = sourceOf(library.fileUri);
+  /// Whether the source of [library] has one of [names]; also if the source
+  /// cannot be read.
+  bool _contains(Library library, _Names names) {
+    Uint8List? source = _sourceOf(library.fileUri);
     if (source == null || source.isEmpty || names.isIn(source)) return true;
     for (LibraryPart part in library.parts) {
-      Uint8List? source = sourceOf(library.fileUri.resolve(part.partUri));
+      Uint8List? source = _sourceOf(library.fileUri.resolve(part.partUri));
       if (source == null || source.isEmpty || names.isIn(source)) return true;
     }
     return false;
   }
+
+  /// Writes [component] to nowhere if the edit was compiled by our rules. Two
+  /// versions of a declaration in it show only when it is written, and the
+  /// server writes it when it is too late to answer otherwise.
+  void tryToWrite(Component component) {
+    if (!_active) return;
+    new BinaryPrinter(
+      new _Nowhere(),
+      includeSources: false,
+    ).writeComponentFile(component);
+  }
+
+  /// One line for the developer and for us; says what the edit was about.
+  void reportFault(Object error) {
+    String about = _compiled.map((Library l) => '${l.importUri}').join(', ');
+    String what = '$error'.split('\n').first;
+    tell(
+      'The reload compiler failed in round $_round after $about '
+      '($what). Everything was compiled again instead; please report this.',
+    );
+  }
+}
+
+class _Nowhere implements Sink<List<int>> {
+  @override
+  void add(List<int> data) {}
+  @override
+  void close() {}
+}
+
+/// Keeps the messages of a compilation that may not be the last one: only what
+/// the last round says is true of the whole program.
+class HeldMessages<T> {
+  void Function(T message)? _report;
+  List<T>? _held;
+
+  /// What to give to the compiler in the place of [report].
+  void Function(T message)? wrap(void Function(T message)? report) {
+    _report = report;
+    if (report == null) return null;
+    return (T message) => _held == null ? report(message) : _held!.add(message);
+  }
+
+  /// Keeps what comes from now on, and forgets what was kept.
+  void hold() => _held = [];
+
+  void release() {
+    List<T>? held = _held;
+    _held = null;
+    held?.forEach(_report!);
+  }
+
+  void drop() => _held = null;
 }
