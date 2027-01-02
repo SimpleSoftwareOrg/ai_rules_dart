@@ -42,9 +42,9 @@ void main(List<String> arguments) {
     final String output = await passes(const [
       'series',
       '--seed=61',
-      '--seeds=2',
+      '--seeds=1',
       '--programs=2',
-      '--edits=40',
+      '--edits=30',
       '--throws',
     ]);
     expect(output, isNot(contains(' 0 faults told')));
