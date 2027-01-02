@@ -12,7 +12,7 @@ those rules apply a split transition to their `deps`, so the
 (`…-ST-<hash>`) nothing can name and no sibling re-derives. An aspect rides the
 existing dep edges in the configuration they already have.
 
-`flutter_dev_files` fills four groups, with only what the stock tool and the
+`flutter_dev_files` fills five groups, with only what the stock tool and the
 IDE read:
 
 - `flutter_stock_dev`: per application or web bundle (`flutter_web_bundle`,
@@ -33,6 +33,11 @@ IDE read:
   the `FlutterSeedKernel`-rewritten seed kernel) and that seed kernel `.dill`.
   `flutter_dev run` asks for this group in place of the plain APK so Android
   launches directly from the seed without a post-launch hot restart.
+- `flutter_stock_dev_reload_compiler`: for an application, the reload compiler of
+  the Flutter release's Dart SDK (the Dart toolchain's `reload_compiler`), when
+  there is one, and a JSON file that names it and the version of that SDK. Only
+  `flutter_dev --bazel-reload-compiler=rules` asks for it, so no other session
+  builds the compiler.
 - `flutter_stock_dev_generated`: every generated Dart source that a target lists in
   `srcs` (gen-l10n output, builder output) across the main and external
   repositories, and an application's `main` when it is generated, with a JSON
@@ -65,6 +70,7 @@ load(
     _app_scheme_root = "app_scheme_root",
     _generated_dart_srcs = "generated_dart_srcs",
     _generated_manifest = "generated_manifest",
+    _reload_compiler_record = "reload_compiler_record",
 )
 load("//flutter/private:flutter_bundle.bzl", "FlutterPubPackagesInfo")
 load("//flutter/private:flutter_defines_files.bzl", "entry_dart_env")
@@ -76,6 +82,7 @@ STOCK_DEV_GROUP = "flutter_stock_dev"
 STOCK_DEV_GENERATED_GROUP = "flutter_stock_dev_generated"
 STOCK_DEV_SEED_GROUP = "flutter_stock_dev_seed"
 STOCK_DEV_SEED_APK_GROUP = "flutter_stock_dev_seed_apk"
+STOCK_DEV_RELOAD_COMPILER_GROUP = "flutter_stock_dev_reload_compiler"
 
 # The group of `flutter_dev_packages` (below).
 STOCK_DEV_PACKAGES_GROUP = "flutter_stock_dev_packages"
@@ -207,6 +214,13 @@ def _stock_dev_info(ctx, is_debug, package_config, kernel_dill, version_file = N
     seed = [kernel_dill] if _seeded(is_debug, kernel_dill) else []
     return struct(stock = stock, seed = seed, record = record)
 
+def _reload_compiler_files(ctx):
+    """Writes the JSON `flutter_dev` reads about the reload compiler; returns the group's files."""
+    found = _reload_compiler_record(ctx.toolchains[_FLUTTER_TOOLCHAIN])
+    info = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_reload_compiler.json")
+    ctx.actions.write(info, json.encode(found.record))
+    return [info] + ([found.compiler] if found.compiler else [])
+
 def _forwarded_application(ctx):
     """The `application` this target passes its `FlutterApplicationInfo` on from, or None.
 
@@ -228,6 +242,7 @@ def _flutter_dev_files_aspect_impl(target, ctx):
     generated = []
     seed = []
     seed_apk = []
+    reload_compiler = []
     providers = []
 
     # The application or web bundle itself. A wrapper that passes it on gives the record of the
@@ -242,6 +257,7 @@ def _flutter_dev_files_aspect_impl(target, ctx):
             app = _stock_dev_info(ctx, app_info.is_debug, app_info.package_config, app_info.kernel_dill, version_file = _version_file(ctx, app_info))
             stock.append(depset(app.stock))
             seed.append(depset(app.seed))
+            reload_compiler.append(depset(_reload_compiler_files(ctx)))
             providers.append(FlutterStockDevInfo(record = app.record))
         elif FlutterStockDevInfo in forwarded:
             providers.append(forwarded[FlutterStockDevInfo])
@@ -291,7 +307,7 @@ def _flutter_dev_files_aspect_impl(target, ctx):
         for dep in deps:
             if type(dep) == "Target" and OutputGroupInfo in dep:
                 groups = dep[OutputGroupInfo]
-                for name, into in [(STOCK_DEV_GROUP, stock), (STOCK_DEV_GENERATED_GROUP, generated), (STOCK_DEV_SEED_GROUP, seed), (STOCK_DEV_SEED_APK_GROUP, seed_apk)]:
+                for name, into in [(STOCK_DEV_GROUP, stock), (STOCK_DEV_GENERATED_GROUP, generated), (STOCK_DEV_SEED_GROUP, seed), (STOCK_DEV_SEED_APK_GROUP, seed_apk), (STOCK_DEV_RELOAD_COMPILER_GROUP, reload_compiler)]:
                     group = getattr(groups, name, None)
                     if group != None:
                         into.append(group)
@@ -300,6 +316,7 @@ def _flutter_dev_files_aspect_impl(target, ctx):
         STOCK_DEV_GROUP: depset(transitive = stock),
         STOCK_DEV_GENERATED_GROUP: depset(transitive = generated),
         STOCK_DEV_SEED_GROUP: depset(transitive = seed),
+        STOCK_DEV_RELOAD_COMPILER_GROUP: depset(transitive = reload_compiler),
     }
     if not (OutputGroupInfo in target and hasattr(target[OutputGroupInfo], STOCK_DEV_SEED_APK_GROUP)):
         out_groups[STOCK_DEV_SEED_APK_GROUP] = depset(transitive = seed_apk)

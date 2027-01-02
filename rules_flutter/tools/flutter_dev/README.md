@@ -26,6 +26,7 @@ there. Its own options:
 | `--bazel-flutter=<path>` | The stock `flutter` executable or its SDK root. Default: `$FLUTTER_ROOT`, then `flutter` on `PATH`. |
 | `--bazel-allow-version-mismatch` | Run a stock tool whose version differs from the rules' Flutter. |
 | `--bazel-no-restart` | No hot restart after the launch (see below). |
+| `--bazel-reload-compiler=<which>` | The compile server of a debug session: `stock` (the default) or `rules`. See [The reload compiler](#the-reload-compiler). |
 
 ## What `run` and `attach` do
 
@@ -175,6 +176,40 @@ A flag that only the session has also costs the analysis: a `--bazel-arg` that s
   bytes Bazel writes). `flutter_dev` then does not link those files.
 - Kotlin, Swift or any other native code: run `flutter_dev run` again. It rebuilds, and the stock
   tool reinstalls (the APK changed) and relaunches.
+
+## The reload compiler
+
+At a hot reload the stock tool's compile server compiles every library that imports a changed one, directly or
+through others. In a large app an edit of a file that many others use takes long for that reason. The rules have a
+compile server of their own, built from the same Dart sources, which compiles only what the edit can change. It is
+off by default:
+
+```sh
+bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app -d emulator-5554 --bazel-reload-compiler=rules
+```
+
+Nothing else of the session changes: the stock tool starts this compiler in place of its own and sends it the same
+requests, so hot reload, hot restart and the expressions of a debugger go through it. Bazel builds it at the first
+session that asks for it, for the Dart version of the Flutter release in use. `flutter_dev ide` with the option writes
+it into the launch configurations.
+
+`flutter_dev` says in one line which compile server a session with the option has. It is the stock one, with the
+reason in that line:
+
+- for `attach`: stock `flutter attach` has no option for another compile server;
+- on a web device;
+- in profile and release mode and with `--no-hot`, where nothing is reloaded;
+- when the rules have no compiler for the Dart version of your Flutter release, or the stock tool has another Dart
+  version than the rules (`--bazel-allow-version-mismatch`);
+- when the compiler does not build, or does not run on your machine;
+- when you pass the stock tool's own `--frontend-server-starter-path`: your file is used.
+
+If the stock tool says `The Dart compiler exited unexpectedly`, run the session again with
+`--bazel-reload-compiler=stock`, and please report the edit that did it.
+
+The option writes `.dart_tool/flutter_dev/reload_compiler/`, with the small Dart file that the stock tool starts. On
+Linux and macOS that file's process becomes the compiler, so the session has no process more than without the option.
+On Windows a small Dart program stays beside the compiler until the session ends.
 
 ## What the stock tool writes into the project
 

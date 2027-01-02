@@ -26,6 +26,18 @@ enum Mode {
   release,
 }
 
+/// The compile server of a debug session.
+enum ReloadCompiler {
+  /// The rules' own, which compiles less at a hot reload.
+  rules,
+
+  /// The one of the stock tool.
+  stock,
+}
+
+/// The compile server without `--bazel-reload-compiler`.
+const ReloadCompiler defaultReloadCompiler = ReloadCompiler.stock;
+
 /// A parsed command line.
 class Options {
   Options._({
@@ -39,6 +51,7 @@ class Options {
     required this.flutter,
     required this.autoRestart,
     required this.allowVersionMismatch,
+    required this.givenReloadCompiler,
   });
 
   /// Splits [argv]. Every argument that starts with `--bazel` belongs to `flutter_dev`, wherever it
@@ -49,6 +62,7 @@ class Options {
     String? flutter;
     var autoRestart = true;
     var allowVersionMismatch = false;
+    ReloadCompiler? reloadCompiler;
     var bazelAll = false;
     final bazelArgs = <String>[];
     final stock = <String>[];
@@ -83,6 +97,14 @@ class Options {
           autoRestart = false;
         case '--bazel-allow-version-mismatch':
           allowVersionMismatch = true;
+        case '--bazel-reload-compiler':
+          final String which = required();
+          reloadCompiler = ReloadCompiler.values.asNameMap()[which];
+          if (reloadCompiler == null) {
+            throw UsageException(
+              '--bazel-reload-compiler is `rules` or `stock`, not `$which`.',
+            );
+          }
         default:
           throw UsageException('unknown option $name\n\n$usage');
       }
@@ -111,6 +133,7 @@ class Options {
       flutter: flutter,
       autoRestart: autoRestart,
       allowVersionMismatch: allowVersionMismatch,
+      givenReloadCompiler: reloadCompiler,
     );
   }
 
@@ -147,6 +170,13 @@ class Options {
   /// True with `--bazel-allow-version-mismatch`.
   final bool allowVersionMismatch;
 
+  /// `--bazel-reload-compiler`, or null without it.
+  final ReloadCompiler? givenReloadCompiler;
+
+  /// The compile server this session asks for.
+  ReloadCompiler get reloadCompiler =>
+      givenReloadCompiler ?? defaultReloadCompiler;
+
   /// Shared `--bazel*` flags without `--bazel-target` (kept by the IntelliJ SDK shim).
   List<String> get sharedFlags => <String>[
     if (bazel != null) '--bazel=$bazel',
@@ -154,6 +184,8 @@ class Options {
     if (flutter != null) '--bazel-flutter=$flutter',
     if (!autoRestart) '--bazel-no-restart',
     if (allowVersionMismatch) '--bazel-allow-version-mismatch',
+    if (givenReloadCompiler case final ReloadCompiler c)
+      '--bazel-reload-compiler=${c.name}',
   ];
 
   /// Every `--bazel*` flag for one [targetLabel], for VS Code `toolArgs`.
@@ -164,6 +196,8 @@ class Options {
     if (flutter != null) '--bazel-flutter=$flutter',
     if (!autoRestart) '--bazel-no-restart',
     if (allowVersionMismatch) '--bazel-allow-version-mismatch',
+    if (givenReloadCompiler case final ReloadCompiler c)
+      '--bazel-reload-compiler=${c.name}',
   ];
 
   /// Every `--bazel*` flag again, for launch configurations that call this tool back.
@@ -248,4 +282,6 @@ Options of flutter_dev (all others go to the stock tool):
                                   then `flutter` on PATH). It must be the version the rules use.
   --bazel-allow-version-mismatch  Run a stock tool of another version anyway.
   --bazel-no-restart              No hot restart after the launch.
+  --bazel-reload-compiler=<which> The compile server of a debug session: `stock` (the default), or
+                                  `rules` for the rules' own, which compiles less at a hot reload.
 ''';

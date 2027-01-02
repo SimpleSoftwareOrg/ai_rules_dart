@@ -109,6 +109,9 @@ def _flutter_toolchain_impl(ctx):
         dart_module_compiler_closure_defines = getattr(dart_tc, "module_compiler_closure_defines", False) if dart_tc else False,
         dart_module_compiler_prebuilt = getattr(dart_tc, "module_compiler_prebuilt", False) if dart_tc else False,
         dart_module_compiler_texts = getattr(dart_tc, "module_compiler_texts", False) if dart_tc else False,
+        # What `flutter_dev` starts in place of the stock compile server (`//flutter/internal:dev_files.bzl`).
+        # None also from a `rules_dart` without the field.
+        dart_reload_compiler = getattr(dart_tc.dart_sdk_info, "reload_compiler", None) if dart_tc else None,
         module_pack = (ctx.files._module_pack or ctx.files.module_pack or [None])[0],
         module_pack_output = ctx.attr._module_pack_output[BuildSettingInfo].value,
         module_pack_tracks = ctx.attr._module_pack_tracks[BuildSettingInfo].value,

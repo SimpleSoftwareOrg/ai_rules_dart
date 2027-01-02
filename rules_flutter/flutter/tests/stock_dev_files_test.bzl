@@ -8,6 +8,8 @@
   none;
 - `flutter_stock_dev_generated` holds a generated Dart source the application lists in `srcs`,
   and a generated `main`, with the JSON that maps it to its generator, and no source file;
+- `flutter_stock_dev_reload_compiler` holds the JSON about the reload compiler of the toolchain, and
+  the compiler when the Dart SDK has one (a `rules_dart` without the field has none);
 - the group the old dev tool reads still holds the application's whole `DefaultInfo`;
 - through the iOS app wrappers (`flutter_ios_application`, `flutter_ios_model_application`), which
   pass the application's provider on, the groups hold the one record of the application, in every
@@ -26,6 +28,7 @@ load(
     "app_scheme_root",
     "generated_dart_srcs",
     "generated_manifest",
+    "reload_compiler_record",
 )
 load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_application", "flutter_ios_model_application")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -76,6 +79,10 @@ def _groups_impl(ctx):
     record = target[FlutterStockDevInfo].record
     asserts.equals(env, seed[0].path, record["kernel"])
     _assert_defines(env, target)
+
+    # The compiler is in a group of its own, which an ordinary session does not ask for.
+    reload_compiler = _basenames(target, "flutter_stock_dev_reload_compiler")
+    asserts.true(env, "_stock_dev_app.flutter_stock_dev_reload_compiler.json" in reload_compiler, str(reload_compiler))
     asserts.equals(env, None, record["pubPackagesFile"])
     asserts.true(env, record["debug"])
     asserts.true(env, record["trackWidgetCreation"])
@@ -316,6 +323,27 @@ def _external_app_manifest_impl(ctx):
 
 _external_app_manifest_test = unittest.make(_external_app_manifest_impl)
 
+def _reload_compiler_impl(ctx):
+    env = unittest.begin(ctx)
+    sdk = struct(dart_sdk_version = "3.13.7")
+    compiler = struct(path = "bazel-out/host/bin/external/sdk/reload_compiler.aot")
+    found = reload_compiler_record(struct(dart_reload_compiler = compiler, flutter_sdk_info = sdk))
+    asserts.equals(env, compiler, found.compiler)
+    asserts.equals(env, {"compiler": compiler.path, "dartVersion": "3.13.7"}, found.record)
+
+    # A Dart SDK without a compiler, and a toolchain of an older release of these rules.
+    for toolchain in [
+        struct(dart_reload_compiler = None, flutter_sdk_info = sdk),
+        struct(flutter_sdk_info = sdk),
+    ]:
+        found = reload_compiler_record(toolchain)
+        asserts.equals(env, None, found.compiler)
+        asserts.equals(env, {"compiler": None, "dartVersion": "3.13.7"}, found.record)
+    asserts.equals(env, {"compiler": None, "dartVersion": None}, reload_compiler_record(None).record)
+    return unittest.end(env)
+
+_reload_compiler_test = unittest.make(_reload_compiler_impl)
+
 def stock_dev_files_test_suite(name):
     """Declares the fixture application and the tests.
 
@@ -433,6 +461,7 @@ def stock_dev_files_test_suite(name):
         _external_generated_srcs_test,
         _external_manifest_repo_root_and_subdir_test,
         _external_app_manifest_test,
+        _reload_compiler_test,
     )
 
     tests = [

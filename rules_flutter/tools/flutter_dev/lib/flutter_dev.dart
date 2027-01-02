@@ -15,6 +15,7 @@ import 'package:flutter_dev/src/jsonc.dart';
 import 'package:flutter_dev/src/kernel_seed.dart';
 import 'package:flutter_dev/src/options.dart';
 import 'package:flutter_dev/src/project_files.dart';
+import 'package:flutter_dev/src/reload_compiler.dart';
 import 'package:flutter_dev/src/seed.dart';
 import 'package:flutter_dev/src/session.dart';
 import 'package:flutter_dev/src/stock_tool.dart';
@@ -408,6 +409,18 @@ Future<int> _session(
     }
   }
   if (seed != null) args.add('--initialize-from-dill=$seed');
+  final ReloadStarter? starter = options.reloadCompiler == ReloadCompiler.rules
+      ? await _reloadStarter(
+          options,
+          bazel,
+          target,
+          tool,
+          projectDir,
+          environment,
+          err,
+        )
+      : null;
+  if (starter != null) args.addAll(<String>[starterOption, starter.path]);
   String? pidFile;
   if (!options.machine && restart && !Platform.isWindows) {
     pidFile = _option(commandArgs, '--pid-file');
@@ -455,7 +468,57 @@ Future<int> _session(
           environment: environment,
         ));
   await removeDesktopLaunch(projectDir);
+  if (starter != null && starter.started && code != 0) {
+    err.writeln(
+      'flutter_dev: the session ended with exit code $code. It compiled with the reload compiler '
+      'of the rules: if the stock tool says above that the Dart compiler exited unexpectedly, run '
+      'it again with --bazel-reload-compiler=stock.',
+    );
+  }
   return code;
+}
+
+/// The starter of the rules' reload compiler, which Bazel builds here, or null when the session
+/// uses the stock compile server; a line says which one, and why.
+Future<ReloadStarter?> _reloadStarter(
+  Options options,
+  Bazel bazel,
+  String target,
+  StockTool tool,
+  String projectDir,
+  Map<String, String> environment,
+  StringSink err,
+) async {
+  String? reason = sessionReason(options);
+  if (reason == null) {
+    try {
+      // A build of its own: one that fails costs the session nothing but the compiler.
+      final BuildOutputs out = await bazel.build(
+        <String>[target],
+        groups: const <String>[reloadCompilerGroup],
+        withDefault: false,
+      );
+      final info = ReloadCompilerInfo.from(out, target);
+      final ({String? reason, ReloadStarter? starter}) written =
+          await ReloadStarter.write(
+            info: info,
+            flutterRoot: tool.root,
+            toolDir: '$projectDir/$toolDir',
+            environment: environment,
+          );
+      if (written.starter case final ReloadStarter starter) {
+        err.writeln(
+          'flutter_dev: hot reload compiles with the reload compiler of the rules (${info.path}).',
+        );
+        return starter;
+      }
+      reason = written.reason;
+    } on BuildFailure {
+      reason = 'the one of the rules did not build, see above';
+    }
+  }
+  err.writeln('flutter_dev: the stock compile server is used: $reason.');
+  return null;
 }
 
 /// The environment [app] compiled with (`AppDefines.environment`), or null when it cannot be read.

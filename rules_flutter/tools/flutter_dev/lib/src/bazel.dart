@@ -46,6 +46,9 @@ const String seedGroup = 'flutter_stock_dev_seed';
 /// The output group with a debug Android app's seed APK and its matching seed kernel.
 const String seedApkGroup = 'flutter_stock_dev_seed_apk';
 
+/// The output group with the rules' reload compiler and its description.
+const String reloadCompilerGroup = 'flutter_stock_dev_reload_compiler';
+
 /// The output group of [devPackagesAspect]: one JSON file per package.
 const String devPackagesGroup = 'flutter_stock_dev_packages';
 

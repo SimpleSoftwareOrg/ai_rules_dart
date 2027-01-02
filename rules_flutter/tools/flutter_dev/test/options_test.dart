@@ -87,6 +87,30 @@ void main() {
     expect(o.hasOption('--pub'), isFalse);
   });
 
+  test('--bazel-reload-compiler: two values, kept for the launch configurations when given', () {
+    final none = Options.parse(<String>['run', '--bazel-target=//:app']);
+    expect(none.reloadCompiler, defaultReloadCompiler);
+    expect(none.ownFlags, <String>['--bazel-target=//:app']);
+    for (final ReloadCompiler c in ReloadCompiler.values) {
+      final flag = '--bazel-reload-compiler=${c.name}';
+      final o = Options.parse(<String>['run', '--bazel-target=//:app', flag]);
+      expect(o.reloadCompiler, c);
+      expect(o.commandArgs, isEmpty);
+      expect(o.ownFlags, <String>['--bazel-target=//:app', flag]);
+      expect(o.sharedFlags, <String>[flag]);
+    }
+    expect(
+      () => Options.parse(<String>['run', '--bazel-reload-compiler=fast']),
+      throwsA(
+        isA<UsageException>().having(
+          (UsageException e) => e.message,
+          'message',
+          allOf(contains('`rules` or `stock`'), contains('fast')),
+        ),
+      ),
+    );
+  });
+
   test(
     '--flavor in both spellings stays in commandArgs for run and attach',
     () {
