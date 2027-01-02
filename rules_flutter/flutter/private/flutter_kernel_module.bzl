@@ -162,6 +162,7 @@ _DEBUG_MODULES_ATTR = {
         providers = [BuildSettingInfo],
     ),
 }
+
 # Present on the aspect whose modules are a web application's: what they compile against.
 _WEB_MODULES_ATTR = {
     "debug_compiler": attr.string(
