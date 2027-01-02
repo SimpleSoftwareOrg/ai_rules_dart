@@ -143,6 +143,12 @@ xvfb-run -a bazel run @rules_flutter//tools/flutter_dev:agent_e2e -- --device=li
   --target=//:app_linux --flutter-dev="$FLUTTER_DEV"
 ```
 
+`reload_session` takes the same options and compares the two compile servers of a debug session. It adds a panel to its
+copy of the project and runs the session twice, with `--bazel-reload-compiler=stock` and `=rules`: more than fifty hot
+reloads and restarts (bodies, members, signatures, class headers, constants, errors and their fixes, a reload that the VM
+rejects). After each one the widget inspector's tree and four expressions evaluated by the debugger must be the same in
+both. It runs on Linux after `agent_e2e` in `dev-loop-linux` and in the nightly, and in the nightly's iOS and macOS jobs.
+
 ## 3. E2E workspaces (automated)
 
 Run `bazel test //...` in each workspace. All non-manual tests run automatically.

@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
 # buildifier: disable=bzl-visibility - rules_flutter is where this file of rules_dart is for.
 load("@rules_dart//dart/internal:reload_compiler.bzl", "RELOAD_COMPILER_VERSIONS")
 load(":repo_name.bzl", "RULES_FLUTTER_REPO")
@@ -79,6 +80,17 @@ dart_binary(
     deps = [":lib"],
 )
 
+# The same edits with the stock compile server and with the rules' reload compiler: the app must show
+# the same after each of them. Needs what agent_e2e needs.
+dart_binary(
+    name = "reload_session",
+    package_name = "flutter_dev",
+    compile_mode = "exe",
+    data = ["//flutter/private/tools:ios_simulator_boot.dart"],
+    main = "tool/reload_session.dart",
+    deps = [":lib"],
+)
+
 # The launch folder of a desktop app alone: flutter-ci.yaml starts it on Windows.
 dart_binary(
     name = "stage_desktop",
@@ -136,6 +148,7 @@ _KERNEL_TESTS = [
     "machine_proxy_test",
     "options_test",
     "project_files_test",
+    "reload_session_test",
     "reload_starter_test",
     "seed_test",
     "stock_tool_test",

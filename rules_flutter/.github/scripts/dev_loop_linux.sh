@@ -7,7 +7,8 @@ ver="$1" sha="$2"
 # The driver edits app_en.arb; without an English locale (LANG=C.UTF-8) GLib picks the first supported locale, de, so
 # the app shows German text.
 export LIBGL_ALWAYS_SOFTWARE=1 LANGUAGE=en_US
-bash .github/scripts/e2e_with_fetch_retry.sh bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e
+bash .github/scripts/e2e_with_fetch_retry.sh bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e \
+  //tools/flutter_dev:reload_session
 bin="$(bazel info bazel-bin)/tools/flutter_dev"
 bazel shutdown
 sdk_dir="$RUNNER_TEMP/flutter-sdk/$ver"
@@ -41,3 +42,14 @@ for app in "//:app_linux" "//:app_linux_flavored --expect-env=dev/7.8.9/42 -- --
     --rpc-timeout=120 \
     --target=$app
 done
+# One long session with the stock compile server and the same one with the rules' reload compiler: the app shows the
+# same after each edit. It says so and ends at once for a Flutter version that has no reload compiler.
+xvfb-run -a -s "-screen 0 1280x800x24" "$bin/reload_session" \
+  --cwd=e2e/stock_dev_loop \
+  --device=linux \
+  --flutter-dev="$bin/flutter_dev" \
+  --flutter="$flutter" \
+  --flutter-version="$ver" \
+  --start-timeout=600 \
+  --rpc-timeout=120 \
+  --target=//:app_linux
